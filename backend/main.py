@@ -125,14 +125,21 @@ def status():
 @app.get("/api/documents")
 def documents():
     with connect() as db:
-        return db.execute("""
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        rows = db.execute("""
             SELECT id, name, source, created_at, report->>'mode' AS mode,
                    jsonb_array_length(report->'findings') AS findings,
                    (SELECT count(*) FROM jsonb_array_elements(report->'findings') AS item
                      WHERE item->>'kind' = 'bottleneck') AS bottlenecks,
-                   CASE WHEN estimate IS NULL OR estimate = '{}'::jsonb THEN false ELSE true END AS estimated
+                   CASE WHEN estimate IS NULL OR estimate = '{}'::jsonb THEN false ELSE true END AS estimated,
+                   report->'findings' AS review_findings, estimate AS review_estimates
             FROM documents ORDER BY id DESC
         """).fetchall()
+        summaries = implementation.board_reviews(db, rows)
+    for row in rows:
+        del row["review_findings"], row["review_estimates"]
+        row["board_review"] = summaries.get(row["id"])
+    return rows
 
 
 def document(db, document_id, lock=False):

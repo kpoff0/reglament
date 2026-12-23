@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Check, CircleHelp, Layers3, LoaderCircle } from 'lucide-react';
+import { Bell, Check, CircleHelp, LoaderCircle } from 'lucide-react';
+import { ReglamentMark } from './workflow.jsx';
 
 const money = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 });
 const time = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -39,24 +40,30 @@ export function SpecialistPage({ api }) {
   }
 
   return <main className="specialist-page">
-    <div className="section-title"><span className="logo"><Layers3 size={22} /></span>
-      <div><h1>Оценка внедрения</h1>{review?.responsible && <p>Ответственный · {review.responsible}</p>}</div>
-    </div>
+    <header className="specialist-header">
+      <span className="brand"><ReglamentMark /><span>Регламент</span></span>
+      <h1>Оценка внедрения</h1>
+      {review?.responsible && <p>Ответственный · {review.responsible}</p>}
+    </header>
     {issue && <p className="notice warning" role="alert"><CircleHelp size={18} />{issue}</p>}
     {!review && !issue && <div className="loading" role="status"><LoaderCircle size={20} className="spin" /> Загружаем поручение</div>}
-    {review && <section className="surface specialist-card">
-      <h2>{review.preview.title}</h2><p className="review-summary">{review.preview.body}</p>
-      {review.submitted_at ? <div className="notice success" role="status">
-        <Check size={18} /><div><strong>Оценка сохранена · {money.format(review.amount)}</strong>
-          {review.note && <p>{review.note}</p>}</div>
-      </div> : <form className="handoff-form" onSubmit={submit}>
-        <label>Стоимость внедрения, ₽<input type="number" step="0.01" min="0" max="1000000000"
-          required value={amount} onChange={(event) => setAmount(event.target.value)} disabled={busy} /></label>
-        <label>Комментарий к оценке<textarea maxLength={1500} rows={3} value={note}
-          placeholder="Что входит в стоимость" onChange={(event) => setNote(event.target.value)} disabled={busy} /></label>
-        <button className="button primary" disabled={busy}>{busy && <LoaderCircle size={17} className="spin" />} Сохранить оценку</button>
-      </form>}
-    </section>}
+    {review && <div className="surface specialist-card">
+      <section className="specialist-brief">
+        <h2>{review.preview.title}</h2><p className="review-summary">{review.preview.body}</p>
+      </section>
+      <section className="specialist-entry">
+        {review.submitted_at ? <div className="notice success" role="status">
+          <Check size={18} /><div><strong>Оценка сохранена · {money.format(review.amount)}</strong>
+            {review.note && <p>{review.note}</p>}</div>
+        </div> : <form className="handoff-form" onSubmit={submit}>
+          <label>Стоимость внедрения, ₽<input type="number" step="0.01" min="0" max="1000000000"
+            required value={amount} onChange={(event) => setAmount(event.target.value)} disabled={busy} /></label>
+          <label>Комментарий к оценке<textarea maxLength={1500} rows={3} value={note}
+            placeholder="Что входит в стоимость" onChange={(event) => setNote(event.target.value)} disabled={busy} /></label>
+          <button className="button primary" disabled={busy}>{busy && <LoaderCircle size={17} className="spin" />} Сохранить оценку</button>
+        </form>}
+      </section>
+    </div>}
   </main>;
 }
 
@@ -78,7 +85,7 @@ export function ReviewInbox({ api, enabled, onUpdate, onOpen }) {
       if (!seen.current.has(item.handoff_id) && !item.read_at) changedDocuments.add(item.document_id);
       seen.current.add(item.handoff_id);
     }
-    changedDocuments.forEach(update.current);
+    if (changedDocuments.size) update.current(changedDocuments);
     setData(inbox);
   }
 
@@ -124,8 +131,8 @@ export function ReviewInbox({ api, enabled, onUpdate, onOpen }) {
   const canPush = data.push_public_key && window.isSecureContext && 'Notification' in window
     && 'serviceWorker' in navigator && 'PushManager' in window;
   return <div className="review-inbox">
-    <button className="button secondary" onClick={() => setOpen(!open)} aria-expanded={open}>
-      <Bell size={17} /> Уведомления{unread > 0 && <span className="counter">{unread}</span>}
+    <button className="inbox-button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={unread ? 'Уведомления, непрочитанных: ' + unread : 'Уведомления'}>
+      <Bell size={17} /><span className="inbox-label">Уведомления</span>{unread > 0 && <span className="counter">{unread}</span>}
     </button>
     {open && <section className="surface review-inbox-panel" aria-label="Уведомления об оценке">
       <div className="review-inbox-head">

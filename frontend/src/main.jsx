@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight,
-  CircleHelp, Cloud, Database, FileStack, FileText, FolderOpen, Layers3, Link2, LoaderCircle,
-  Search, Send, SlidersHorizontal, UploadCloud, X, Zap,
+  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight,
+  CircleHelp, Cloud, Database, FileText, FolderOpen, Link2, LoaderCircle,
+  Search, Send, UploadCloud, X, Zap,
 } from 'lucide-react';
 import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
+import { ReglamentMark, Workflow } from './workflow.jsx';
 import './style.css';
 
 const sources = {
@@ -114,37 +115,23 @@ function Notice({ result, onClose }) {
   </div>;
 }
 
-function Stat({ icon: Icon, label, value, tone = 'green' }) {
-  return <article className="stat surface"><span className={'tile-icon ' + tone}><Icon size={19} /></span><div><span className="stat-value">{value.toLocaleString('ru-RU')}</span><span className="stat-label">{label}</span></div></article>;
-}
-
-function Library({ documents, view, open, onUpload, onDemo, busy }) {
+function Savings({ documents, open }) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
-  const savings = view === 'savings';
-  const base = savings ? documents.filter((doc) => doc.estimated) : documents;
-  const shown = base.filter((doc) => doc.name.toLowerCase().includes(query.trim().toLowerCase()) && (filter === 'all' || Boolean(doc.bottlenecks)));
+  const base = documents.filter((doc) => doc.estimated);
+  const shown = base.filter((doc) => doc.name.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
     <div className="page-title">
-      <div><h1>{savings ? 'Экономия' : 'Регламенты'}</h1><p>{savings ? 'Сохранённые оценки по сценариям автоматизации.' : 'Проверяйте процессы и находите возможности для автоматизации.'}</p></div>
-      {!savings && <button className="button primary" onClick={onUpload} disabled={busy}><UploadCloud size={18} /> Загрузить документы</button>}
+      <div><h1>Экономия</h1><p>Сохранённые оценки по сценариям автоматизации.</p></div>
     </div>
-    {!savings && <section className="stats" aria-label="Сводка по регламентам">
-      <Stat icon={FileStack} label="Документов проверено" value={documents.length} />
-      <Stat icon={Activity} label="Потенциальных узких мест" value={documents.reduce((sum, doc) => sum + doc.bottlenecks, 0)} tone="amber" />
-      <Stat icon={Zap} label="Сценариев автоматизации" value={documents.reduce((sum, doc) => sum + doc.findings, 0)} tone="blue" />
-    </section>}
     <section className="surface library">
-      <div className="library-head"><div className="library-title"><h2>{savings ? 'Документы с расчётами' : 'Библиотека документов'}</h2><span className="counter">{base.length}</span></div>
-        {base.length > 0 && <div className="filters"><label className="search"><Search size={17} /><input placeholder="Найти документ" aria-label="Найти документ" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        {!savings && <label className="filter"><SlidersHorizontal size={16} /><select aria-label="Фильтр документов" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">Все документы</option><option value="bottlenecks">С узкими местами</option></select></label>}</div>}
+      <div className="library-head"><div className="library-title"><h2>Документы с расчётами</h2><span className="counter">{base.length}</span></div>
+        {base.length > 0 && <label className="search"><Search size={17} /><input placeholder="Найти документ" aria-label="Найти документ" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
       </div>
       {shown.length > 0 ? <div className="table-scroll"><table><thead><tr><th>Документ</th><th>Источник</th><th>Сценарии</th><th>Добавлен</th><th><span className="sr-only">Действие</span></th></tr></thead>
       <tbody>{shown.map((doc) => <tr key={doc.id}><td><button className="file-button" onClick={() => open(doc.id)}><span className="file-icon"><FileText size={18} /></span><span>{doc.name}</span></button></td><td>{sources[doc.source] || doc.source}</td><td><span className={'pill ' + (doc.findings ? 'green' : '')}>{doc.findings}</span></td><td>{dateFormat.format(new Date(doc.created_at))}</td><td><button className="icon-btn" onClick={() => open(doc.id)} aria-label={'Открыть отчёт: ' + doc.name}><ArrowUpRight size={18} /></button></td></tr>)}</tbody></table></div> :
-        <div className="empty"><span className="empty-icon">{savings ? <Zap size={28} /> : <FileStack size={28} />}</span>
-          <h3>{base.length ? 'Документы не найдены' : savings ? 'Расчётов пока нет' : 'Библиотека пока пуста'}</h3>
-          <p>{base.length ? 'Измените запрос или фильтр.' : savings ? 'Откройте отчёт и рассчитайте экономию для выбранного сценария.' : 'Загрузите файл или архив. Отчёт появится здесь после проверки.'}</p>
-          {!savings && !base.length && <button className="button secondary" onClick={onDemo} disabled={busy}><FileText size={16} /> Добавить пример</button>}
+        <div className="empty"><span className="empty-icon"><Zap size={26} /></span>
+          <h3>{base.length ? 'Документы не найдены' : 'Расчётов пока нет'}</h3>
+          <p>{base.length ? 'Измените запрос.' : 'Откройте отчёт и рассчитайте экономию для выбранного сценария.'}</p>
         </div>}
     </section>
   </>;
@@ -235,7 +222,7 @@ function DeliveryResult({ item }) {
   </article>;
 }
 
-function Handoff({ documentId, finding, onClose }) {
+function Handoff({ documentId, finding, onClose, onCreated }) {
   const path = '/documents/' + documentId + '/findings/' + finding.id + '/handoff';
   const [form, setForm] = useState(null);
   const [person, setPerson] = useState('');
@@ -280,7 +267,10 @@ function Handoff({ documentId, finding, onClose }) {
       ...Object.fromEntries(destinations),
     };
     setAttempted(payload); setBusy(true); setIssue('');
-    try { setResult(await api(path, json('POST', payload))); }
+    try {
+      setResult(await api(path, json('POST', payload)));
+      onCreated(documentId);
+    }
     catch (error) {
       if (error.status === 422 || error.status === 409) setAttempted(null);
       setIssue(error.message);
@@ -341,10 +331,10 @@ function Handoff({ documentId, finding, onClose }) {
   </Modal>;
 }
 
-function Report({ document, model, backward, refresh, saved }) {
+function Report({ document, initialFinding, model, backward, refresh, saved, onHandoff }) {
   const { id, name, source, report, estimate } = document;
   const reviews = document.implementation_reviews || {};
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(initialFinding);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 710px)').matches);
   useEffect(() => {
     const query = matchMedia('(max-width: 710px)');
@@ -390,7 +380,7 @@ function Report({ document, model, backward, refresh, saved }) {
       </section>
       {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
-    {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} />}
+    {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} onCreated={onHandoff} />}
   </>;
 }
 
@@ -398,6 +388,7 @@ function App() {
   const [view, setView] = useState('library');
   const [documents, setDocuments] = useState([]);
   const [document, setDocument] = useState(null);
+  const [initialFinding, setInitialFinding] = useState(null);
   const [loading, setLoading] = useState(true);
   const [upload, setUpload] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -407,15 +398,20 @@ function App() {
   const [result, setResult] = useState(null);
   const navigation = useRef(0);
   const refreshVersion = useRef(0);
+  const listVersion = useRef(0);
 
   async function reload() {
+    const version = ++listVersion.current;
     try {
-      const list = await api('/documents');
-      const status = await api('/status');
-      setDocuments(list); setConnected(true); setModel(status.model);
+      const [list, status] = await Promise.all([api('/documents'), api('/status')]);
+      if (version === listVersion.current) {
+        setDocuments(list); setConnected(true); setModel(status.model);
+      }
     } catch (issue) {
-      setConnected(false);
-      throw issue;
+      if (version === listVersion.current) {
+        setConnected(false);
+        throw issue;
+      }
     }
   }
 
@@ -428,19 +424,22 @@ function App() {
 
   function go(next) {
     navigation.current += 1;
-    setView(next); setDocument(null); setError(''); setResult(null);
+    setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
+    if (next === 'library') reload().catch((issue) => setError(issue.message));
     window.scrollTo(0, 0);
   }
 
-  async function open(id) {
+  async function open(id, findingId = null) {
     const active = ++navigation.current;
     setError(''); setResult(null); setLoading(true);
     try {
       const selected = await api('/documents/' + id);
-      if (active === navigation.current) { setDocument(selected); window.scrollTo(0, 0); }
+      if (active === navigation.current) {
+        setInitialFinding(findingId); setDocument(selected); window.scrollTo(0, 0);
+      }
     } catch (issue) {
       if (active === navigation.current) setError(issue.message);
-    } finally { setLoading(false); }
+    } finally { if (active === navigation.current) setLoading(false); }
   }
 
   async function importDocuments(path, options, done) {
@@ -470,25 +469,29 @@ function App() {
     }).catch(() => {});
   }
 
-  const nav = [['library', FileStack, 'Документы'], ['sources', Link2, 'Источники'], ['savings', Activity, 'Экономия']];
+  function reviewsChanged(documentIds) {
+    reload().catch((issue) => setError(issue.message));
+    if (documentIds.has(document?.id)) refreshEstimate(document.id);
+  }
+
+  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия']];
   return <div className="app">
-    <aside className="sidebar">
-      <button className="brand" onClick={() => go('library')} aria-label="Регламент, документы"><span className="logo"><Layers3 size={23} strokeWidth={2} /></span><span>Регламент<small>Анализ процессов</small></span></button>
-      <nav aria-label="Рабочее пространство">{nav.map(([key, Icon, label]) => <button key={key} className={'nav-item ' + (key === view ? 'current' : '')} onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}><Icon size={19} /><span>{label}</span>{key === view && <span className="nav-indicator" />}</button>)}</nav>
-      <div className="sidebar-foot"><Database size={16} /><div><strong>Локальное хранилище</strong><span><i className={connected === true ? 'online' : ''} />{connected === true ? 'PostgreSQL подключён' : connected === false ? 'Нет подключения' : 'Подключение…'}</span></div></div>
-    </aside>
+    <header className="topbar">
+      <button className="brand" onClick={() => go('library')} aria-label="Регламент, главная"><ReglamentMark /><span>Регламент</span></button>
+      <nav aria-label="Рабочее пространство">{nav.map(([key, label]) => <button key={key} className="nav-item" onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}>{label}</button>)}</nav>
+      <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={reviewsChanged} onOpen={open} />
+    </header>
     <div className="workspace">
-      <header className="topbar"><span className="breadcrumb">Рабочее пространство <ChevronRight size={15} /> <strong>{nav.find(([key]) => key === view)[2]}</strong></span>
-        <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={refreshEstimate} onOpen={open} />
-      </header>
       <main>
         {error && <div className="notice warning" role="alert"><CircleHelp size={20} /><div>{error}</div><button className="icon-btn" onClick={() => setError('')} aria-label="Скрыть ошибку"><X size={18} /></button></div>}
         <Notice result={result} onClose={() => setResult(null)} />
         {loading ? <div className="loading" role="status"><LoaderCircle className="spin" size={25} /> Загружаем данные</div> : document ?
-          <Report key={document.id} document={document} model={model} backward={() => go(view)} refresh={(report) => { setDocument(report); reload().catch((issue) => setError(issue.message)); }} saved={saved} /> :
+          <Report key={document.id} document={document} initialFinding={initialFinding} model={model} backward={() => go(view)} refresh={(report) => { setDocument(report); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
           view === 'sources' ? <Sources onImport={importDocuments} busy={busy} /> :
-          <Library key={view} documents={documents} view={view} open={open} onUpload={() => setUpload(true)} busy={busy}
+          view === 'savings' ? <Savings documents={documents} open={open} /> :
+          <Workflow documents={documents} sources={sources} open={open} onUpload={() => setUpload(true)} busy={busy}
             onDemo={() => importDocuments('/import/demo', { method: 'POST' })} />}
+        <footer className="storage-status"><Database size={14} />{connected === true ? 'PostgreSQL подключён' : connected === false ? 'Нет подключения к хранилищу' : 'Подключение к хранилищу…'}</footer>
       </main>
     </div>
     {upload && <Upload onImport={importDocuments} onClose={() => setUpload(false)} busy={busy} />}

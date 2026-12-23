@@ -47,20 +47,68 @@ def reserve_review(db, request, finding, token):
     """, (request.request_id, token, scenario_key(finding), request.inbox_id))
 
 
-def reviews_for_document(db, current):
-    rows = db.execute("""
-        SELECT DISTINCT ON (r.scenario_key)
-            r.scenario_key, r.amount, r.note, r.submitted_at, h.payload->'request'->>'responsible' AS responsible
+def review_rows(db, document_ids):
+    return db.execute("""
+        SELECT DISTINCT ON (h.document_id, r.scenario_key)
+            h.document_id, r.scenario_key, r.amount, r.note, r.submitted_at,
+            h.payload->'request'->>'responsible' AS responsible,
+            FIRST_VALUE(h.created_at) OVER latest AS latest_created_at,
+            FIRST_VALUE(r.submitted_at) OVER latest AS latest_submitted_at,
+            FIRST_VALUE(h.payload->'request'->>'responsible') OVER latest AS latest_responsible
         FROM implementation_reviews r JOIN automation_handoffs h ON h.request_id = r.handoff_id
-        WHERE h.document_id = %s
-        ORDER BY r.scenario_key, r.submitted_at DESC NULLS LAST, h.created_at DESC, h.request_id DESC
-    """, (current["id"],)).fetchall()
+        WHERE h.document_id = ANY(%s)
+        WINDOW latest AS (PARTITION BY h.document_id, r.scenario_key ORDER BY h.created_at DESC, h.request_id DESC)
+        ORDER BY h.document_id, r.scenario_key, r.submitted_at DESC NULLS LAST, h.created_at DESC, h.request_id DESC
+    """, (document_ids,)).fetchall()
+
+
+def scenario_reviews(findings, by_key):
+    return [
+        (finding, by_key[signature]) for finding in findings
+        if (signature := scenario_key(finding)) in by_key
+    ]
+
+
+def reviews_for_document(db, current):
+    rows = review_rows(db, [current["id"]])
     by_key = {row["scenario_key"]: row for row in rows}
     return {
-        str(finding["id"]): {key: value for key, value in by_key[signature].items() if key != "scenario_key"}
-        for finding in current["report"]["findings"]
-        if (signature := scenario_key(finding)) in by_key
+        str(finding["id"]): {key: row[key] for key in ("amount", "note", "submitted_at", "responsible")}
+        for finding, row in scenario_reviews(current["report"]["findings"], by_key)
     }
+
+
+def board_reviews(db, documents):
+    if not documents:
+        return {}
+    by_document = {}
+    for row in review_rows(db, [doc["id"] for doc in documents]):
+        by_document.setdefault(row["document_id"], {})[row["scenario_key"]] = row
+
+    summaries = {}
+    for doc in documents:
+        history = by_document.get(doc["id"])
+        if not history:
+            continue
+        current = scenario_reviews(doc["review_findings"], history)
+        if not current:
+            continue
+        # A document still in review belongs in the pending lane even if another scenario is priced.
+        finding, review = max(current, key=lambda item: (
+            item[1]["latest_submitted_at"] is None,
+            item[1]["latest_created_at"] if item[1]["latest_submitted_at"] is None else item[1]["submitted_at"],
+        ))
+        assessed = review["latest_submitted_at"] is not None
+        estimate = (doc["review_estimates"] or {}).get(str(finding["id"])) if assessed else None
+        summaries[doc["id"]] = {
+            "status": "assessed" if assessed else "pending",
+            "finding_id": finding["id"],
+            "title": finding["title"],
+            "responsible": review["responsible"] if assessed else review["latest_responsible"],
+            "amount": review["amount"] if assessed else None,
+            "effect": {"net": estimate["net"], "payback": estimate.get("payback")} if estimate else None,
+        }
+    return summaries
 
 
 def review_row(db, token, lock=False):
