@@ -11,3 +11,4 @@ __pycache__/
 imports/*
 !imports/.gitkeep
 Reglament-Windows.zip
+private_key.pem

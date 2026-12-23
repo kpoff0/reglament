@@ -1,0 +1,144 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, Check, CircleHelp, Layers3, LoaderCircle } from 'lucide-react';
+
+const money = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 });
+const time = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+let browserInbox;
+
+export function inboxId() {
+  if (!browserInbox) {
+    try {
+      browserInbox = localStorage.getItem('reglament-review-inbox') || crypto.randomUUID();
+      localStorage.setItem('reglament-review-inbox', browserInbox);
+    } catch { browserInbox ||= crypto.randomUUID(); }
+  }
+  return browserInbox;
+}
+
+export function SpecialistPage({ api }) {
+  const [token] = useState(() => window.location.hash.slice(1));
+  const [review, setReview] = useState(null);
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState('');
+  const headers = { 'X-Implementation-Token': token };
+  useEffect(() => {
+    api('/implementation-review', { headers }).then(setReview).catch(error => setIssue(error.message));
+  }, [token]);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true); setIssue('');
+    try {
+      setReview(await api('/implementation-review', { method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount, note }) }));
+    } catch (error) { setIssue(error.message); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="specialist-page">
+    <div className="section-title"><span className="logo"><Layers3 size={22} /></span>
+      <div><h1>Оценка внедрения</h1>{review?.responsible && <p>Ответственный · {review.responsible}</p>}</div>
+    </div>
+    {issue && <p className="notice warning" role="alert"><CircleHelp size={18} />{issue}</p>}
+    {!review && !issue && <div className="loading" role="status"><LoaderCircle size={20} className="spin" /> Загружаем поручение</div>}
+    {review && <section className="surface specialist-card">
+      <h2>{review.preview.title}</h2><p className="review-summary">{review.preview.body}</p>
+      {review.submitted_at ? <div className="notice success" role="status">
+        <Check size={18} /><div><strong>Оценка сохранена · {money.format(review.amount)}</strong>
+          {review.note && <p>{review.note}</p>}</div>
+      </div> : <form className="handoff-form" onSubmit={submit}>
+        <label>Стоимость внедрения, ₽<input type="number" step="0.01" min="0" max="1000000000"
+          required value={amount} onChange={(event) => setAmount(event.target.value)} disabled={busy} /></label>
+        <label>Комментарий к оценке<textarea maxLength={1500} rows={3} value={note}
+          placeholder="Что входит в стоимость" onChange={(event) => setNote(event.target.value)} disabled={busy} /></label>
+        <button className="button primary" disabled={busy}>{busy && <LoaderCircle size={17} className="spin" />} Сохранить оценку</button>
+      </form>}
+    </section>}
+  </main>;
+}
+
+export function ReviewInbox({ api, enabled, onUpdate, onOpen }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState({ items: [], push_public_key: null });
+  const [notice, setNotice] = useState('');
+  const [subscribing, setSubscribing] = useState(false);
+  const seen = useRef(new Set());
+  const update = useRef(onUpdate);
+  update.current = onUpdate;
+  const headers = { 'X-Reglament-Inbox': inboxId() };
+
+  async function refresh(active) {
+    const inbox = await api('/review-notifications', { headers });
+    if (!active()) return;
+    const changedDocuments = new Set();
+    for (const item of inbox.items) {
+      if (!seen.current.has(item.handoff_id) && !item.read_at) changedDocuments.add(item.document_id);
+      seen.current.add(item.handoff_id);
+    }
+    changedDocuments.forEach(update.current);
+    setData(inbox);
+  }
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let pending = false;
+    function poll() {
+      if (pending) return;
+      pending = true;
+      refresh(() => active).catch(() => {}).finally(() => { pending = false; });
+    }
+    poll();
+    const timer = setInterval(poll, 8000);
+    return () => { active = false; clearInterval(timer); };
+  }, [enabled]);
+
+  async function markRead() {
+    try {
+      await api('/review-notifications/read', { method: 'PUT', headers });
+      await refresh(() => true);
+    } catch (error) { setNotice(error.message); }
+  }
+
+  async function subscribe() {
+    setSubscribing(true); setNotice('');
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error('Пуши можно разрешить в настройках браузера.');
+      await navigator.serviceWorker.register('/review-worker.js');
+      const worker = await navigator.serviceWorker.ready;
+      const subscription = await worker.pushManager.getSubscription() ||
+        await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: data.push_public_key });
+      await api('/review-notifications/subscription', { method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(subscription.toJSON()) });
+      setNotice('Браузерные пуши включены.');
+    } catch (error) { setNotice(error.message); }
+    finally { setSubscribing(false); }
+  }
+
+  const unread = data.items.filter(item => !item.read_at).length;
+  const canPush = data.push_public_key && window.isSecureContext && 'Notification' in window
+    && 'serviceWorker' in navigator && 'PushManager' in window;
+  return <div className="review-inbox">
+    <button className="button secondary" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <Bell size={17} /> Уведомления{unread > 0 && <span className="counter">{unread}</span>}
+    </button>
+    {open && <section className="surface review-inbox-panel" aria-label="Уведомления об оценке">
+      <div className="review-inbox-head">
+        {canPush && <button className="text-button" onClick={subscribe} disabled={subscribing}>Включить пуши</button>}
+        {unread > 0 && <button className="text-button" onClick={markRead}>Отметить прочитанными</button>}
+      </div>
+      {notice && <p className="small" role="status">{notice}</p>}
+      {!data.items.length && <p className="small muted">Новых оценок пока нет.</p>}
+      {data.items.map(item => <button className={'review-inbox-item ' + (!item.read_at ? 'unread' : '')} key={item.handoff_id}
+        onClick={() => { setOpen(false); onOpen(item.document_id); }}>
+        <strong>{item.title}</strong><span>Оценка готова · {money.format(item.amount)}</span>
+        <small>{time.format(new Date(item.submitted_at))}</small>
+      </button>)}
+    </section>}
+  </div>;
+}

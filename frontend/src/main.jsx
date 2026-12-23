@@ -5,6 +5,7 @@ import {
   CircleHelp, Cloud, Database, FileStack, FileText, FolderOpen, Layers3, Link2, LoaderCircle,
   Search, Send, SlidersHorizontal, UploadCloud, X, Zap,
 } from 'lucide-react';
+import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
 import './style.css';
 
 const sources = {
@@ -155,12 +156,11 @@ const fields = [
   ['after', 'Время после, мин', '3', '0.01'],
   ['hourly_cost', 'Стоимость часа, ₽', '800', '0.01'],
   ['monthly_cost', 'Расходы в месяц, ₽', '0', '0.01'],
-  ['implementation_cost', 'Стоимость внедрения, ₽', '0', '0.01'],
 ];
 
-function Calculator({ documentId, finding, saved, onSaved }) {
+function Calculator({ documentId, finding, saved, review, onSaved }) {
   const [inputs, setInputs] = useState(saved?.inputs || {});
-  const [result, setResult] = useState(saved);
+  const result = saved;
   const [draft, setDraft] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -169,9 +169,10 @@ function Calculator({ documentId, finding, saved, onSaved }) {
     setLoading(true); setError('');
     try {
       const current = await api('/documents/' + documentId + '/estimate/' + finding.id, json('PUT', {
-        ...inputs, monthly_cost: inputs.monthly_cost || 0, implementation_cost: inputs.implementation_cost || 0,
+        ...Object.fromEntries(fields.filter(([name]) => name !== 'monthly_cost').map(([name]) => [name, inputs[name]])),
+        monthly_cost: inputs.monthly_cost || 0,
       }));
-      setResult(current); setDraft(false); onSaved(finding.id, current);
+      setDraft(false); onSaved(finding.id, current);
     } catch (issue) { setError(issue.message); }
     finally { setLoading(false); }
   }
@@ -179,6 +180,9 @@ function Calculator({ documentId, finding, saved, onSaved }) {
     <div className="section-title"><span className="tile-icon blue"><Zap size={19} /></span><div><h2>Потенциальная экономия</h2><p>{finding.title}</p></div></div>
     <form onSubmit={submit}>
       <div className="field-grid">{fields.map(([name, label, placeholder, step], index) => <label key={name}>{label}<input type="number" step={step} min={index < 2 ? step : '0'} value={inputs[name] ?? ''} required={index < 4} placeholder={placeholder} disabled={loading} onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }); setDraft(true); }} /></label>)}</div>
+      <p className="implementation-cost"><strong>Стоимость внедрения.</strong> {review?.amount != null
+        ? format.format(Number(review.amount)) + ' ₽ · оценка специалиста'
+        : review ? 'Ожидает оценки специалиста' : 'Появится после оценки специалистом'}</p>
       <button className="button primary" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Рассчитать и сохранить</button>
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
@@ -187,8 +191,8 @@ function Calculator({ documentId, finding, saved, onSaved }) {
       <div className="result-grid">
         <div><strong>{format.format(result.hours)} ч</strong><small>высвобождается в месяц</small></div>
         <div><strong>{format.format(result.net)} ₽</strong><small>чистый эффект в месяц</small></div>
-        <div><strong>{format.format(result.year_one)} ₽</strong><small>чистый эффект за первый год</small></div>
-        <div><strong>{result.payback === null ? '—' : format.format(result.payback) + ' мес.'}</strong><small>{result.payback === null ? 'расчёт не даёт окупаемости' : 'срок окупаемости'}</small></div>
+        <div><strong>{result.year_one == null ? '—' : format.format(result.year_one) + ' ₽'}</strong><small>чистый эффект за первый год</small></div>
+        <div><strong>{result.payback == null ? '—' : format.format(result.payback) + ' мес.'}</strong><small>{result.year_one == null ? 'ожидает оценки внедрения' : result.payback == null ? 'нет окупаемости при текущем эффекте' : 'срок окупаемости'}</small></div>
       </div><p className="small muted">Стоимость высвобожденного времени до расходов · {format.format(result.gross)} ₽ в месяц</p>
     </div>}
     <p className="small muted">Вводите трудозатраты сотрудников. Ожидание согласования учитывайте только в той мере, в какой оно занимает рабочее время.</p>
@@ -208,16 +212,26 @@ const deliveryLabels = {
 };
 
 function DeliveryResult({ item }) {
+  const [copied, setCopied] = useState(false);
   return <article className="delivery-result">
     <div><strong>{item.responsible || 'Ручной выбор получателей'}</strong> · {dateFormat.format(new Date(item.created_at))}</div>
-    <ul>{deliveryChannels.filter(({ key }) => item.delivery[key]).map(({ key, name }) => {
+    {Object.keys(item.delivery).length > 0 && <ul>{deliveryChannels.filter(({ key }) => item.delivery[key]).map(({ key, name }) => {
       const delivery = item.delivery[key];
       return <li key={key}>
         <strong>{name}</strong> · {item.recipients[key]} · {deliveryLabels[delivery.status]}
         {key === 'bitrix' && delivery.reference && ' · задача № ' + delivery.reference}
         {delivery.message && <div className="muted">{delivery.message}</div>}
       </li>;
-    })}</ul>
+    })}</ul>}
+    {item.review_url && <div className="finding-actions">
+      <a className="text-button" href={item.review_url} target="_blank" rel="noopener noreferrer">Открыть оценку специалиста <ArrowUpRight size={15} /></a>
+      {navigator.clipboard && <button className="text-button" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(new URL(item.review_url, window.location.origin).href);
+          setCopied(true);
+        } catch { setCopied(false); }
+      }}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>}
+    </div>}
   </article>;
 }
 
@@ -227,13 +241,14 @@ function Handoff({ documentId, finding, onClose }) {
   const [person, setPerson] = useState('');
   const [targets, setTargets] = useState({});
   const [channels, setChannels] = useState({});
+  const [internal, setInternal] = useState(false);
   const [attempted, setAttempted] = useState(null);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const [result, setResult] = useState(null);
   useEffect(() => {
     let active = true;
-    api(path).then((data) => { if (active) setForm(data); })
+    api(path).then((data) => { if (active) { setForm(data); setInternal(!data.channels.length); } })
       .catch((error) => { if (active) setIssue(error.message); });
     return () => { active = false; };
   }, [path]);
@@ -250,7 +265,7 @@ function Handoff({ documentId, finding, onClose }) {
 
   async function submit(event) {
     event.preventDefault();
-    const destinations = deliveryChannels.filter(({ key }) => channels[key])
+    const destinations = deliveryChannels.filter(({ key }) => !internal && channels[key])
       .map(({ key }) => [key, (targets[key] || '').trim()]);
     if (!attempted && destinations.some(([, value]) => !value)) {
       setIssue('Укажите получателя для каждого выбранного канала.');
@@ -258,6 +273,8 @@ function Handoff({ documentId, finding, onClose }) {
     }
     const payload = attempted || {
       request_id: crypto.randomUUID(),
+      inbox_id: inboxId(),
+      internal,
       responsible: targets.responsible || '',
       preview: form.preview,
       ...Object.fromEntries(destinations),
@@ -280,8 +297,8 @@ function Handoff({ documentId, finding, onClose }) {
         <p>{form.preview.body}</p>
       </details>
       {form.contact_error && <p className="note">{form.contact_error}</p>}
-      {!form.channels.length && <p className="note">Настройте хотя бы один канал отправки в .env и перезапустите приложение.</p>}
-      {!result && form.channels.length > 0 && <form className="handoff-form" onSubmit={submit}>
+      {!form.external_review_link && <p className="note">Карточка оценки доступна в этой установке. Для письма или задачи со ссылкой, доступной с другого ПК, настройте HTTPS-адрес в .env.</p>}
+      {!result && <form className="handoff-form" onSubmit={submit}>
         <fieldset disabled={busy || Boolean(attempted)}>
           <legend className="sr-only">Ответственный и каналы отправки</legend>
           {form.contacts.length > 0 && <label>Справочник ответственных
@@ -292,7 +309,11 @@ function Handoff({ documentId, finding, onClose }) {
           </label>}
           <label>Имя ответственного <input value={targets.responsible || ''} maxLength={120} placeholder="Необязательно"
             onChange={(event) => setTargets({ ...targets, responsible: event.target.value })} /></label>
-          {deliveryChannels.map(({ key, name, placeholder }) => <div className="handoff-channel" key={key}>
+          <div className="handoff-channel"><label className="channel-check">
+            <input type="checkbox" checked={internal} disabled={!form.channels.length} onChange={(event) => setInternal(event.target.checked)} />
+            Только поручение по ссылке
+          </label></div>
+          {!internal && deliveryChannels.map(({ key, name, placeholder }) => <div className="handoff-channel" key={key}>
             <label className="channel-check"><input type="checkbox" checked={Boolean(channels[key])}
               disabled={!form.channels.includes(key)} onChange={(event) => setChannels({ ...channels, [key]: event.target.checked })} />
               {name}{!form.channels.includes(key) && <small className="muted"> · не настроен</small>}
@@ -303,9 +324,9 @@ function Handoff({ documentId, finding, onClose }) {
           </div>)}
         </fieldset>
         <div className="modal-actions"><button className="button secondary" type="button" onClick={onClose} disabled={busy}>Закрыть</button>
-          <button className="button primary" disabled={busy || !Object.values(channels).some(Boolean)}>
+          <button className="button primary" disabled={busy || (!internal && !Object.values(channels).some(Boolean))}>
             {busy ? <LoaderCircle className="spin" size={17} /> : <Send size={17} />}
-            {attempted && !busy ? 'Проверить отправку' : 'Отправить поручение'}
+            {attempted && !busy ? 'Проверить отправку' : internal ? 'Создать поручение' : 'Отправить поручение'}
           </button></div>
       </form>}
       {result && <div aria-live="polite">
@@ -322,6 +343,7 @@ function Handoff({ documentId, finding, onClose }) {
 
 function Report({ document, model, backward, refresh, saved }) {
   const { id, name, source, report, estimate } = document;
+  const reviews = document.implementation_reviews || {};
   const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 710px)').matches);
   useEffect(() => {
@@ -354,14 +376,19 @@ function Report({ document, model, backward, refresh, saved }) {
           <div className="finding-meta"><span className={'pill ' + (item.kind === 'bottleneck' ? 'amber' : 'green')}>{item.kind === 'bottleneck' ? 'Узкое место' : 'Рутинная операция'}</span>{estimate[item.id] && <span className="saved"><Check size={14} /> Расчёт сохранён</span>}</div>
           <h3>{item.title}</h3><blockquote>«{item.excerpt}»</blockquote>
           <p>{item.risk}</p><p><strong>Сценарий.</strong> {item.proposal}</p>
+          {reviews[item.id] && <p><strong>Стоимость внедрения.</strong> {reviews[item.id].amount != null
+            ? format.format(Number(reviews[item.id].amount)) + ' ₽ · оценка специалиста'
+            : 'Ожидает оценки специалиста'}
+            {reviews[item.id].note && <span className="review-summary"> · {reviews[item.id].note}</span>}
+          </p>}
           <div className="finding-actions">
             <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
             <button className="text-button" onClick={() => setSending(item)}><Send size={16} /> Передать на автоматизацию</button>
           </div>
-          {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} onSaved={saved} /></div>}
+          {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} onSaved={saved} /></div>}
         </article>)}
       </section>
-      {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
+      {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
     {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} />}
   </>;
@@ -379,6 +406,7 @@ function App() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const navigation = useRef(0);
+  const refreshVersion = useRef(0);
 
   async function reload() {
     try {
@@ -391,7 +419,12 @@ function App() {
     }
   }
 
-  useEffect(() => { reload().catch((issue) => setError(issue.message)).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get('document'));
+    reload().then(() => {
+      if (Number.isSafeInteger(requested) && requested > 0) return open(requested);
+    }).catch((issue) => setError(issue.message)).finally(() => setLoading(false));
+  }, []);
 
   function go(next) {
     navigation.current += 1;
@@ -424,8 +457,17 @@ function App() {
   }
 
   function saved(id, value) {
+    refreshVersion.current += 1;
     setDocument((active) => active && ({ ...active, estimate: { ...active.estimate, [id]: value } }));
     reload().catch((issue) => setError(issue.message));
+  }
+
+  function refreshEstimate(documentId) {
+    if (document?.id !== documentId) return;
+    const version = ++refreshVersion.current;
+    api('/documents/' + documentId).then((fresh) => {
+      setDocument(active => active?.id === documentId && refreshVersion.current === version ? fresh : active);
+    }).catch(() => {});
   }
 
   const nav = [['library', FileStack, 'Документы'], ['sources', Link2, 'Источники'], ['savings', Activity, 'Экономия']];
@@ -436,7 +478,9 @@ function App() {
       <div className="sidebar-foot"><Database size={16} /><div><strong>Локальное хранилище</strong><span><i className={connected === true ? 'online' : ''} />{connected === true ? 'PostgreSQL подключён' : connected === false ? 'Нет подключения' : 'Подключение…'}</span></div></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><span className="breadcrumb">Рабочее пространство <ChevronRight size={15} /> <strong>{nav.find(([key]) => key === view)[2]}</strong></span><span className="local-tag"><i className={connected === true ? 'online' : ''} /> Локальная установка</span></header>
+      <header className="topbar"><span className="breadcrumb">Рабочее пространство <ChevronRight size={15} /> <strong>{nav.find(([key]) => key === view)[2]}</strong></span>
+        <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={refreshEstimate} onOpen={open} />
+      </header>
       <main>
         {error && <div className="notice warning" role="alert"><CircleHelp size={20} /><div>{error}</div><button className="icon-btn" onClick={() => setError('')} aria-label="Скрыть ошибку"><X size={18} /></button></div>}
         <Notice result={result} onClose={() => setResult(null)} />
@@ -451,4 +495,5 @@ function App() {
   </div>;
 }
 
-createRoot(window.document.getElementById('root')).render(<App />);
+createRoot(window.document.getElementById('root')).render(window.location.pathname === '/implementation-review'
+  ? <SpecialistPage api={api} /> : <App />);

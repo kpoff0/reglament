@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-from decimal import Decimal
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -7,16 +6,16 @@ from typing import Annotated
 import zipfile
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff
+from . import handoff, implementation, review_notifications
 from .analysis import analyze
+from .economics import Estimate, calculate
 from .extract import MAX_FILES, MAX_EXPANDED, ImportError, archive_entries, extract_text, extension, checked_read
 from .sources import SourceError, SourceRequest, limit_for, read_source
 from .storage import connect, database_session, initialize
@@ -34,6 +33,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Регламент", lifespan=lifespan)
+app.include_router(review_notifications.router)
 
 
 @app.middleware("http")
@@ -141,6 +141,7 @@ def document(db, document_id, lock=False):
     if not row:
         raise HTTPException(404, "Документ не найден.")
     row["estimate"] = row["estimate"] or {}
+    row["implementation_reviews"] = implementation.reviews_for_document(db, row)
     return row
 
 
@@ -172,7 +173,8 @@ def handoff_form(document_id: int, finding_id: int):
             ORDER BY created_at DESC LIMIT 10
         """, (document_id, finding_id, preview["title"])).fetchall()
     return {"channels": list(config), "contacts": contacts, "contact_error": contact_error,
-            "preview": preview, "history": [handoff.public_handoff(row) for row in records]}
+            "preview": preview, "history": [handoff.public_handoff(row) for row in records],
+            "external_review_link": bool(implementation.external_review_origin())}
 
 
 @app.post("/api/documents/{document_id}/findings/{finding_id}/handoff")
@@ -183,12 +185,31 @@ def handoff_submit(document_id: int, finding_id: int, request: handoff.HandoffRe
         if previous:
             return handoff.public_handoff(previous)
         current = document(db, document_id, lock=True)
-        recipients = handoff.reserve(db, current, scenario(current, finding_id), request, config)
-        if recipients is None:
+        reserved = handoff.reserve(db, current, scenario(current, finding_id), request, config)
+        if reserved is None:
             return handoff.public_handoff(handoff.previously_saved(db, document_id, finding_id, request))
-    handoff.dispatch(request, recipients, config)
+    recipients, token = reserved
+    handoff.dispatch(request, recipients, config, token)
     with connect() as db:
         return handoff.public_handoff(handoff.saved_handoff(db, request.request_id))
+
+
+@app.get("/api/implementation-review")
+def specialist_review(response: Response, x_implementation_token: str = Header(default="")):
+    response.headers["Cache-Control"] = "no-store"
+    with connect() as db:
+        return implementation.public_review(implementation.review_row(db, x_implementation_token))
+
+
+@app.post("/api/implementation-review")
+def specialist_submit(answer: implementation.ReviewAnswer, response: Response, background: BackgroundTasks,
+                      x_implementation_token: str = Header(default="")):
+    response.headers["Cache-Control"] = "no-store"
+    with connect() as db:
+        review, notification = implementation.accept_review(db, x_implementation_token, answer)
+    if notification:
+        background.add_task(review_notifications.publish, notification)
+    return review
 
 
 @app.post("/api/import")
@@ -246,33 +267,15 @@ def reanalyze(document_id: int):
         return document(db, document_id)
 
 
-class Estimate(BaseModel):
-    frequency: int = Field(gt=0, le=1_000_000)
-    before: Decimal = Field(gt=0, le=100_000, max_digits=10, decimal_places=2)
-    after: Decimal = Field(ge=0, le=100_000, max_digits=10, decimal_places=2)
-    hourly_cost: Decimal = Field(ge=0, le=10_000_000, max_digits=12, decimal_places=2)
-    monthly_cost: Decimal = Field(default=0, ge=0, le=1_000_000_000, max_digits=13, decimal_places=2)
-    implementation_cost: Decimal = Field(default=0, ge=0, le=1_000_000_000, max_digits=13, decimal_places=2)
-
-
 @app.put("/api/documents/{document_id}/estimate/{finding_id}")
 def estimate(document_id: int, finding_id: int, assumptions: Estimate):
     if assumptions.after > assumptions.before:
         raise HTTPException(422, "Время после автоматизации должно быть не больше исходного.")
-    hours = assumptions.frequency * (assumptions.before - assumptions.after) / 60
-    gross = hours * assumptions.hourly_cost
-    net = gross - assumptions.monthly_cost
-    result = {
-        "inputs": assumptions.model_dump(mode="json"),
-        "hours": float(round(hours, 2)),
-        "gross": float(round(gross, 2)),
-        "net": float(round(net, 2)),
-        "year_one": float(round(net * 12 - assumptions.implementation_cost, 2)),
-        "payback": float(round(assumptions.implementation_cost / net, 2)) if net > 0 else None,
-    }
     with connect() as db:
         current = document(db, document_id, lock=True)
         scenario(current, finding_id)
+        amount = current["implementation_reviews"].get(str(finding_id), {}).get("amount")
+        result = calculate(assumptions, amount)
         current["estimate"][str(finding_id)] = result
         db.execute("UPDATE documents SET estimate = %s WHERE id = %s", (Jsonb(current["estimate"]), document_id))
     return result
@@ -284,3 +287,12 @@ if DIST.is_dir():
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(DIST / "index.html")
+
+    @app.get("/implementation-review", include_in_schema=False)
+    def review_page():
+        return FileResponse(DIST / "index.html", headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+
+    @app.get("/review-worker.js", include_in_schema=False)
+    def review_worker():
+        return FileResponse(DIST / "review-worker.js", media_type="application/javascript",
+                            headers={"Cache-Control": "no-cache"})

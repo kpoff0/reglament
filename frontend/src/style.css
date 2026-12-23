@@ -166,6 +166,21 @@ form > .muted { margin-top: 10px; }
 .delivery-result { font-size: 12px; overflow-wrap: anywhere; background: #f4f8f3; border-radius: 8px; margin-top: 8px; padding: 9px 11px; }
 .delivery-result ul { margin: 5px 0 0; padding-left: 16px; }
 .delivery-result li + li { margin-top: 3px; }
+.delivery-result a { margin-top: 7px; text-decoration: none; }
+.implementation-cost { margin-bottom: 12px; color: var(--muted); font-size: 13px; }
+.review-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+.specialist-page { width: min(660px, 100%); margin: 0 auto; padding: 38px 18px; }
+.specialist-page h1 { font-size: 26px; }
+.specialist-card { padding: 20px; }
+.specialist-card > p { margin: 10px 0 17px; }
+.specialist-card textarea { display: block; width: 100%; margin-top: 5px; padding: 8px; border: 1px solid var(--border); border-radius: 7px; font: inherit; }
+.specialist-card button { margin-top: 8px; }
+.review-inbox { position: relative; }
+.review-inbox-panel { position: absolute; z-index: 4; width: min(340px, calc(100vw - 32px)); max-height: 65vh; overflow-y: auto; right: 0; top: calc(100% + 6px); padding: 12px; }
+.review-inbox-head { display: flex; flex-wrap: wrap; gap: 7px 12px; margin-bottom: 6px; }
+.review-inbox-item { display: grid; width: 100%; gap: 4px; padding: 8px; font-size: 12px; text-align: left; border: 0; border-top: 1px solid var(--border); background: transparent; }
+.review-inbox-item.unread { background: #e7f2e9; }
+.review-inbox-item small { color: var(--muted); }
 
 @media (max-width: 1150px) {
   .app { grid-template-columns: 206px minmax(0, 1fr); }

@@ -1,6 +1,7 @@
 import argparse
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "Регламент выдачи материалов — тестовый.txt"
 ASSUMPTIONS = {
     "frequency": 180, "before": 8, "after": 2, "hourly_cost": 700,
-    "monthly_cost": 2600, "implementation_cost": 63000,
+    "monthly_cost": 2600,
 }
 
 
@@ -51,6 +52,18 @@ def verify(base_url, check_saved):
                 assert client.put(f"{document_url}/estimate/{finding_id}", json={}).status_code == 422
                 estimate = client.put(f"{document_url}/estimate/{finding_id}", json=ASSUMPTIONS).raise_for_status().json()
                 assert estimate["hours"] == 18 and estimate["net"] == 10000
+                if report["implementation_reviews"].get(finding_id, {}).get("amount") is None:
+                    assert estimate["year_one"] is None and estimate["payback"] is None
+                handoff_url = f"{document_url}/findings/{finding_id}/handoff"
+                form = client.get(handoff_url).raise_for_status().json()
+                handoff = client.post(handoff_url, json={
+                    "request_id": str(uuid4()), "internal": True, "responsible": "Test specialist", "preview": form["preview"],
+                }).raise_for_status().json()
+                token = handoff["review_url"].split("#", 1)[1]
+                review = client.post("/api/implementation-review", headers={"X-Implementation-Token": token},
+                                     json={"amount": 63000}).raise_for_status().json()
+                assert float(review["amount"]) == 63000
+                estimate = client.get(document_url).raise_for_status().json()["estimate"][finding_id]
                 assert estimate["year_one"] == 57000 and estimate["payback"] == 6.3
             saved = client.get(document_url).raise_for_status().json()["estimate"][finding_id]
             with db.transaction():

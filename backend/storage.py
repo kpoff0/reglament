@@ -62,3 +62,28 @@ def initialize():
             CREATE INDEX IF NOT EXISTS automation_handoffs_scenario_idx
             ON automation_handoffs (document_id, finding_id, created_at DESC)
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS implementation_reviews (
+                handoff_id uuid PRIMARY KEY REFERENCES automation_handoffs(request_id),
+                token text NOT NULL UNIQUE,
+                scenario_key text NOT NULL,
+                inbox_id uuid,
+                amount numeric(13, 2),
+                note text,
+                submitted_at timestamptz,
+                read_at timestamptz
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS implementation_reviews_inbox_idx
+            ON implementation_reviews (inbox_id, submitted_at DESC)
+            WHERE submitted_at IS NOT NULL
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS review_push_subscriptions (
+                inbox_id uuid NOT NULL,
+                endpoint text NOT NULL,
+                subscription jsonb NOT NULL,
+                PRIMARY KEY (inbox_id, endpoint)
+            )
+        """)

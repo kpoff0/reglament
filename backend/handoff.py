@@ -3,6 +3,7 @@ from email.headerregistry import Address
 from email.message import EmailMessage
 import os
 import re
+from secrets import token_urlsafe
 import smtplib
 import ssl
 from typing import Annotated
@@ -13,6 +14,7 @@ import httpx
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from .implementation import external_review_origin, reserve_review, review_url
 from .sources import SourceError, bitrix_webhook
 from .storage import connect
 
@@ -41,6 +43,8 @@ class Preview(BaseModel):
 class HandoffRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     request_id: UUID
+    inbox_id: UUID | None = None
+    internal: bool = False
     responsible: str = Field(default="", max_length=120)
     bitrix: str = Field(default="", max_length=10)
     telegram: str = Field(default="", max_length=64)
@@ -134,6 +138,10 @@ def preview(document, finding):
 
 def resolve(request, config):
     recipients = {channel: getattr(request, channel) for channel in CHANNELS if getattr(request, channel)}
+    if request.internal:
+        if recipients:
+            raise HTTPException(422, "Для поручения по ссылке уберите получателей внешних каналов.")
+        return {}
     if not recipients:
         raise HTTPException(422, "Выберите хотя бы один канал и укажите получателя.")
     if any(channel not in config for channel in recipients):
@@ -235,19 +243,23 @@ def saved_handoff(db, request_id):
 
 
 def public_handoff(row):
+    token = row["payload"].get("review_token")
     return {
         "request_id": row["request_id"], "created_at": row["created_at"],
         "responsible": row["payload"]["request"]["responsible"],
         "recipients": row["payload"]["recipients"], "delivery": row["delivery"],
+        "review_url": review_url(token) if token else None,
     }
 
 
 def previously_saved(db, document_id, finding_id, request):
     previous = saved_handoff(db, request.request_id)
+    if previous:
+        saved = HandoffRequest(request_id=request.request_id, **previous["payload"]["request"])
     if previous and (
         previous["document_id"] != document_id
         or previous["finding_id"] != finding_id
-        or previous["payload"]["request"] != request.model_dump(exclude={"request_id"})
+        or saved != request
     ):
         raise HTTPException(409, "Номер отправки уже используется для другого поручения.")
     return previous
@@ -258,7 +270,9 @@ def reserve(db, document, finding, request, config):
     if outgoing != request.preview.model_dump():
         raise HTTPException(409, "Сценарий или расчёт изменился. Откройте форму отправки заново.")
     recipients = resolve(request, config)
-    payload = {"request": request.model_dump(exclude={"request_id"}), "recipients": recipients}
+    token = token_urlsafe(32)
+    payload = {"request": request.model_dump(mode="json", exclude={"request_id"}), "recipients": recipients,
+               "review_token": token}
     pending = {channel: {"status": "pending"} for channel in recipients}
     created = db.execute("""
         INSERT INTO automation_handoffs (request_id, document_id, finding_id, payload, delivery)
@@ -266,12 +280,18 @@ def reserve(db, document, finding, request, config):
         ON CONFLICT (request_id) DO NOTHING
         RETURNING request_id
     """, (request.request_id, document["id"], finding["id"], Jsonb(payload), Jsonb(pending))).fetchone()
-    return recipients if created else None
+    if created:
+        reserve_review(db, request, finding, token)
+        return recipients, token
+    return None
 
 
-def dispatch(request, recipients, config):
+def dispatch(request, recipients, config, token):
+    body = request.preview.body
+    if external_review_origin():
+        body += f"\n\nОценить стоимость внедрения: {review_url(token, external=True)}"
     for channel, recipient in recipients.items():
-        result = attempt(channel, config[channel], recipient, request.preview.title, request.preview.body)
+        result = attempt(channel, config[channel], recipient, request.preview.title, body)
         with connect() as db:
             db.execute("""
                 UPDATE automation_handoffs SET delivery = jsonb_set(delivery, ARRAY[%s::text], %s)
