@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: reglament
+      POSTGRES_USER: reglament
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-reglament-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reglament -d reglament"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    environment:
+      PGHOST: db
+      PGUSER: reglament
+      PGDATABASE: reglament
+      PGPASSWORD: ${DB_PASSWORD:-reglament-local}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      BITRIX_HOST: ${BITRIX_HOST:-}
+      IMPORT_ROOT: /imports
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    volumes:
+      - "${IMPORT_DIRECTORY:-./imports}:/imports:ro"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  postgres-data:

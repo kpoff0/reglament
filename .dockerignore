@@ -1,0 +1,9 @@
+.git
+.env
+.runtime
+.venv
+**/node_modules
+**/dist
+**/__pycache__
+imports
+Reglament-Windows.zip

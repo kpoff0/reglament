@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.runtime/
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+imports/*
+!imports/.gitkeep
+Reglament-Windows.zip
