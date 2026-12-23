@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight,
   CircleHelp, Cloud, Database, FileStack, FileText, FolderOpen, Layers3, Link2, LoaderCircle,
-  Search, SlidersHorizontal, UploadCloud, X, Zap,
+  Search, Send, SlidersHorizontal, UploadCloud, X, Zap,
 } from 'lucide-react';
 import './style.css';
 
@@ -28,7 +28,9 @@ async function api(path, options = {}) {
   const response = await fetch('/api' + path, { ...options, headers: { 'X-Reglament': '1', ...options.headers } });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Проверьте введённые данные и повторите запрос.');
+    const error = new Error(typeof payload.detail === 'string' ? payload.detail : 'Проверьте введённые данные и повторите запрос.');
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -193,6 +195,131 @@ function Calculator({ documentId, finding, saved, onSaved }) {
   </section>;
 }
 
+const deliveryChannels = [
+  { key: 'bitrix', name: 'Задача в Битрикс24', placeholder: 'ID сотрудника' },
+  { key: 'telegram', name: 'Сообщение в Telegram', placeholder: 'chat_id или @username из справочника' },
+  { key: 'email', name: 'Письмо', placeholder: 'name@example.com' },
+];
+const deliveryLabels = {
+  sent: 'Отправлено',
+  failed: 'Ошибка отправки',
+  pending: 'Ожидает подтверждения',
+  unknown: 'Доставка не подтверждена',
+};
+
+function DeliveryResult({ item }) {
+  return <article className="delivery-result">
+    <div><strong>{item.responsible || 'Ручной выбор получателей'}</strong> · {dateFormat.format(new Date(item.created_at))}</div>
+    <ul>{deliveryChannels.filter(({ key }) => item.delivery[key]).map(({ key, name }) => {
+      const delivery = item.delivery[key];
+      return <li key={key}>
+        <strong>{name}</strong> · {item.recipients[key]} · {deliveryLabels[delivery.status]}
+        {key === 'bitrix' && delivery.reference && ' · задача № ' + delivery.reference}
+        {delivery.message && <div className="muted">{delivery.message}</div>}
+      </li>;
+    })}</ul>
+  </article>;
+}
+
+function Handoff({ documentId, finding, onClose }) {
+  const path = '/documents/' + documentId + '/findings/' + finding.id + '/handoff';
+  const [form, setForm] = useState(null);
+  const [person, setPerson] = useState('');
+  const [targets, setTargets] = useState({});
+  const [channels, setChannels] = useState({});
+  const [attempted, setAttempted] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState('');
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    let active = true;
+    api(path).then((data) => { if (active) setForm(data); })
+      .catch((error) => { if (active) setIssue(error.message); });
+    return () => { active = false; };
+  }, [path]);
+
+  function choosePerson(event) {
+    const value = event.target.value;
+    setPerson(value);
+    if (value === '') setTargets({});
+    else {
+      const contact = form.contacts[Number(value)];
+      setTargets({ responsible: contact.name, bitrix: contact.bitrix, telegram: contact.telegram_username || contact.telegram, email: contact.email });
+    }
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const destinations = deliveryChannels.filter(({ key }) => channels[key])
+      .map(({ key }) => [key, (targets[key] || '').trim()]);
+    if (!attempted && destinations.some(([, value]) => !value)) {
+      setIssue('Укажите получателя для каждого выбранного канала.');
+      return;
+    }
+    const payload = attempted || {
+      request_id: crypto.randomUUID(),
+      responsible: targets.responsible || '',
+      preview: form.preview,
+      ...Object.fromEntries(destinations),
+    };
+    setAttempted(payload); setBusy(true); setIssue('');
+    try { setResult(await api(path, json('POST', payload))); }
+    catch (error) {
+      if (error.status === 422 || error.status === 409) setAttempted(null);
+      setIssue(error.message);
+    }
+    finally { setBusy(false); }
+  }
+
+  return <Modal title="Передать на автоматизацию" onClose={onClose} busy={busy}>
+    {!form && !issue && <div className="loading" role="status"><LoaderCircle className="spin" size={20} /> Загружаем настройки</div>}
+    {form && <>
+      <details className="handoff-preview" open={!result}>
+        <summary>Текст поручения</summary>
+        <strong>{form.preview.title}</strong>
+        <p>{form.preview.body}</p>
+      </details>
+      {form.contact_error && <p className="note">{form.contact_error}</p>}
+      {!form.channels.length && <p className="note">Настройте хотя бы один канал отправки в .env и перезапустите приложение.</p>}
+      {!result && form.channels.length > 0 && <form className="handoff-form" onSubmit={submit}>
+        <fieldset disabled={busy || Boolean(attempted)}>
+          <legend className="sr-only">Ответственный и каналы отправки</legend>
+          {form.contacts.length > 0 && <label>Справочник ответственных
+            <select value={person} onChange={choosePerson}>
+              <option value="">Ввести данные вручную</option>
+              {form.contacts.map((contact, index) => <option value={index} key={index}>{contact.name}</option>)}
+            </select>
+          </label>}
+          <label>Имя ответственного <input value={targets.responsible || ''} maxLength={120} placeholder="Необязательно"
+            onChange={(event) => setTargets({ ...targets, responsible: event.target.value })} /></label>
+          {deliveryChannels.map(({ key, name, placeholder }) => <div className="handoff-channel" key={key}>
+            <label className="channel-check"><input type="checkbox" checked={Boolean(channels[key])}
+              disabled={!form.channels.includes(key)} onChange={(event) => setChannels({ ...channels, [key]: event.target.checked })} />
+              {name}{!form.channels.includes(key) && <small className="muted"> · не настроен</small>}
+            </label>
+            {channels[key] && <input aria-label={placeholder} placeholder={placeholder} required type={key === 'email' ? 'email' : 'text'}
+              maxLength={key === 'bitrix' ? 10 : key === 'telegram' ? 64 : 254} value={targets[key] || ''}
+              onChange={(event) => setTargets({ ...targets, [key]: event.target.value })} />}
+          </div>)}
+        </fieldset>
+        <div className="modal-actions"><button className="button secondary" type="button" onClick={onClose} disabled={busy}>Закрыть</button>
+          <button className="button primary" disabled={busy || !Object.values(channels).some(Boolean)}>
+            {busy ? <LoaderCircle className="spin" size={17} /> : <Send size={17} />}
+            {attempted && !busy ? 'Проверить отправку' : 'Отправить поручение'}
+          </button></div>
+      </form>}
+      {result && <div aria-live="polite">
+        <DeliveryResult item={result} />
+        <div className="modal-actions"><button className="button secondary" onClick={onClose}>Готово</button></div>
+      </div>}
+      {form.history.length > 0 && <details className="delivery-history"><summary>История отправок</summary>
+        {form.history.filter((item) => item.request_id !== result?.request_id).map((item) => <DeliveryResult item={item} key={item.request_id} />)}
+      </details>}
+    </>}
+    {issue && <p className="form-error" role="alert">{issue}</p>}
+  </Modal>;
+}
+
 function Report({ document, model, backward, refresh, saved }) {
   const { id, name, source, report, estimate } = document;
   const [selected, setSelected] = useState(null);
@@ -205,6 +332,7 @@ function Report({ document, model, backward, refresh, saved }) {
   }, []);
   const [checking, setChecking] = useState(false);
   const [issue, setIssue] = useState('');
+  const [sending, setSending] = useState(null);
   const finding = report.findings.find((item) => item.id === selected);
   async function reanalyze() {
     setChecking(true); setIssue('');
@@ -226,12 +354,16 @@ function Report({ document, model, backward, refresh, saved }) {
           <div className="finding-meta"><span className={'pill ' + (item.kind === 'bottleneck' ? 'amber' : 'green')}>{item.kind === 'bottleneck' ? 'Узкое место' : 'Рутинная операция'}</span>{estimate[item.id] && <span className="saved"><Check size={14} /> Расчёт сохранён</span>}</div>
           <h3>{item.title}</h3><blockquote>«{item.excerpt}»</blockquote>
           <p>{item.risk}</p><p><strong>Сценарий.</strong> {item.proposal}</p>
-          <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
+          <div className="finding-actions">
+            <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
+            <button className="text-button" onClick={() => setSending(item)}><Send size={16} /> Передать на автоматизацию</button>
+          </div>
           {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} onSaved={saved} /></div>}
         </article>)}
       </section>
       {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
+    {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} />}
   </>;
 }
 

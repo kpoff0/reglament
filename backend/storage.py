@@ -48,3 +48,17 @@ def initialize():
                 created_at timestamptz NOT NULL DEFAULT now()
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS automation_handoffs (
+                request_id uuid PRIMARY KEY,
+                document_id bigint NOT NULL REFERENCES documents(id),
+                finding_id integer NOT NULL,
+                payload jsonb NOT NULL,
+                delivery jsonb NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS automation_handoffs_scenario_idx
+            ON automation_handoffs (document_id, finding_id, created_at DESC)
+        """)

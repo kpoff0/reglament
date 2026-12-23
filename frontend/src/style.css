@@ -151,6 +151,21 @@ form > .muted { margin-top: 10px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+.finding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.handoff-preview { border: 1px solid var(--border); background: #f7faf6; border-radius: 9px; padding: 10px 12px; margin-bottom: 14px; }
+.handoff-preview summary, .delivery-history summary { cursor: pointer; font-size: 13px; font-weight: 650; }
+.handoff-preview strong { display: block; margin-top: 9px; font-size: 13px; }
+.handoff-preview p { margin-top: 5px; font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.handoff-form fieldset { border: 0; padding: 0; margin: 0; }
+.handoff-form label { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.handoff-form input:not([type="checkbox"]), .handoff-form select { display: block; width: 100%; margin-top: 5px; padding: 8px 10px; color: var(--text); background: #fbfdfa; border: 1px solid var(--border); border-radius: 7px; }
+.handoff-channel { padding: 8px 0; border-top: 1px solid var(--border); }
+.handoff-channel .channel-check { display: flex; align-items: center; gap: 7px; margin: 0; }
+.channel-check input { accent-color: var(--green); margin: 0; }
+.delivery-history { margin-top: 13px; }
+.delivery-result { font-size: 12px; overflow-wrap: anywhere; background: #f4f8f3; border-radius: 8px; margin-top: 8px; padding: 9px 11px; }
+.delivery-result ul { margin: 5px 0 0; padding-left: 16px; }
+.delivery-result li + li { margin-top: 3px; }
 
 @media (max-width: 1150px) {
   .app { grid-template-columns: 206px minmax(0, 1fr); }

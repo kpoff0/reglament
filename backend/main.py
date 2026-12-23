@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
+from . import handoff
 from .analysis import analyze
 from .extract import MAX_FILES, MAX_EXPANDED, ImportError, archive_entries, extract_text, extension, checked_read
 from .sources import SourceError, SourceRequest, limit_for, read_source
@@ -149,6 +150,47 @@ def get_document(document_id: int):
         return document(db, document_id)
 
 
+def scenario(current, finding_id):
+    match = next((item for item in current["report"]["findings"] if item["id"] == finding_id), None)
+    if match is None:
+        raise HTTPException(404, "Сценарий не найден.")
+    return match
+
+
+@app.get("/api/documents/{document_id}/findings/{finding_id}/handoff")
+def handoff_form(document_id: int, finding_id: int):
+    config = handoff.settings()
+    contacts, contact_error = handoff.contacts()
+    with connect() as db:
+        current = document(db, document_id)
+        finding = scenario(current, finding_id)
+        preview = handoff.preview(current, finding)
+        records = db.execute("""
+            SELECT request_id, payload, delivery, created_at FROM automation_handoffs
+            WHERE document_id = %s AND finding_id = %s
+                AND payload->'request'->'preview'->>'title' = %s
+            ORDER BY created_at DESC LIMIT 10
+        """, (document_id, finding_id, preview["title"])).fetchall()
+    return {"channels": list(config), "contacts": contacts, "contact_error": contact_error,
+            "preview": preview, "history": [handoff.public_handoff(row) for row in records]}
+
+
+@app.post("/api/documents/{document_id}/findings/{finding_id}/handoff")
+def handoff_submit(document_id: int, finding_id: int, request: handoff.HandoffRequest):
+    config = handoff.settings()
+    with connect() as db:
+        previous = handoff.previously_saved(db, document_id, finding_id, request)
+        if previous:
+            return handoff.public_handoff(previous)
+        current = document(db, document_id, lock=True)
+        recipients = handoff.reserve(db, current, scenario(current, finding_id), request, config)
+        if recipients is None:
+            return handoff.public_handoff(handoff.previously_saved(db, document_id, finding_id, request))
+    handoff.dispatch(request, recipients, config)
+    with connect() as db:
+        return handoff.public_handoff(handoff.saved_handoff(db, request.request_id))
+
+
 @app.post("/api/import")
 def import_files(files: Annotated[list[UploadFile], File()]):
     if len(files) > MAX_FILES:
@@ -230,8 +272,7 @@ def estimate(document_id: int, finding_id: int, assumptions: Estimate):
     }
     with connect() as db:
         current = document(db, document_id, lock=True)
-        if not any(f["id"] == finding_id for f in current["report"]["findings"]):
-            raise HTTPException(404, "Сценарий не найден.")
+        scenario(current, finding_id)
         current["estimate"][str(finding_id)] = result
         db.execute("UPDATE documents SET estimate = %s WHERE id = %s", (Jsonb(current["estimate"]), document_id))
     return result

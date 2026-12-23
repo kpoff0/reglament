@@ -165,17 +165,20 @@ def yandex_page(client, request, folder, prefix):
         yield None, None
 
 
-def bitrix_page(client, request, folder, prefix):
+def bitrix_webhook(credentials):
     allowed = (".bitrix24.ru", ".bitrix24.com", ".bitrix24.eu", ".bitrix24.kz", ".bitrix24.by")
     custom = os.getenv("BITRIX_HOST", "").strip().lower()
-    credentials = request.token.get_secret_value()
     host = trusted_url(credentials, (*allowed, custom) if custom else allowed)
     parts = urlsplit(credentials)
     if not re.fullmatch(r"/rest/\d+/[a-zA-Z0-9_-]+/?", parts.path) or parts.query or parts.fragment:
         raise SourceError("Укажите URL входящего вебхука Битрикс24 без имени метода.")
+    return host, credentials.rstrip("/")
+
+
+def bitrix_page(client, request, folder, prefix):
+    host, webhook = bitrix_webhook(request.token.get_secret_value())
     if not folder.isdecimal():
         raise SourceError("Укажите числовой ID папки Битрикс24.")
-    webhook = credentials.rstrip("/")
 
     def call(method, **params):
         response = client.post(f"{webhook}/{method}.json", json=params)
