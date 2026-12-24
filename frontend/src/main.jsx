@@ -374,15 +374,20 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
   const finding = activeFindings.find((item) => item.id === selected);
   async function reanalyze() {
     setChecking(true); setIssue('');
-    try { refresh(await api('/documents/' + id + '/reanalyze', { method: 'POST' })); setSelected(null); }
+    try {
+      const current = await api('/documents/' + id + '/reanalyze', { method: 'POST' });
+      refresh(current);
+      if (!current.reanalyze_notice) setSelected(null);
+    }
     catch (error) { setIssue(error.message); }
     finally { setChecking(false); }
   }
   return <>
     <button className="back" onClick={backward}><ArrowLeft size={17} /> Назад к списку</button>
-    <div className="page-title report-title"><div><h1>{name}</h1><p>{sources[source]} · {{ llm: 'Смысловой анализ LLM', pending: 'Ожидает проверки LLM', partial: 'LLM проверила часть документа', failed: 'Анализ LLM не завершён' }[report.mode] || 'Предыдущий анализ — требуется проверка LLM'}</p></div>
+    <div className="page-title report-title"><div><h1>{name}</h1><p>{sources[source]} · {{ llm: 'Смысловой анализ LLM', pending: 'Ожидает проверки LLM', partial: 'Частичный анализ LLM', failed: 'Анализ LLM не завершён' }[report.mode] || 'Предыдущий анализ — требуется проверка LLM'}</p></div>
       {model && <button className="button secondary" onClick={reanalyze} disabled={checking || diagramBusy}>{checking ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Проверить моделью</button>}</div>
     {issue && <p className="form-error" role="alert">{issue}</p>}
+    {document.reanalyze_notice && !checking && !issue && <p className="note" role="status">{document.reanalyze_notice}</p>}
     {report.note && <p className="note">{report.note}</p>}
     {['rules', 'hybrid'].includes(report.mode) && <p className="note">Это ранее сохранённый результат. Для смысловой проверки и оценки полезности автоматизаций выберите LLM во вкладке «ИИ и расходы» и нажмите «Проверить моделью».</p>}
     {report.analysis_version === 2 && <p className="muted small">Проверено {format.format(report.model_examined)} из {format.format(report.examined)} символов · фрагментов {report.chunks_completed} из {report.chunks_total}{report.model_name && ' · ' + report.model_name}{report.feedback_examples_used > 0 && ' · учтено примеров обратной связи: ' + report.feedback_examples_used}</p>}

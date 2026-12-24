@@ -45,6 +45,7 @@ SYSTEM = """Ты анализируешь смысл производствен�
 суждение лишь потому, что их выполняет человек. Объясни, какую часть можно улучшить,
 сохрани контроль, ответственность и обработку исключений. Не выдумывай проблемы и системы.
 Цитата excerpt должна быть дословным непрерывным отрывком именно текущего фрагмента.
+Скопируй короткий отрывок без пересказа, многоточий и объединения разрозненных частей. Если точной цитаты нет, пропусти кандидат.
 Не переводи цитату на другой язык, в том числе в распознанном тексте иллюстраций.
 economic_reason — короткое обоснование ожидаемой пользы, не денежное обещание.
 Высвобожденное время не равно автоматически сокращению фонда оплаты труда.
@@ -112,7 +113,7 @@ def review(state: State):
     text, visual_ranges = augmented_text(text, visual_reviews)
     report = {"findings": [], "mode": "pending", "examined": len(text), "model_examined": 0,
               "analysis_version": 2, "chunks_total": len(list(chunks(text))), "chunks_completed": 0,
-              "uncertainties": [], "feedback_examples_used": len(state.get("feedback_examples", [])),
+              "uncertainties": [], "rejected_findings": 0, "feedback_examples_used": len(state.get("feedback_examples", [])),
               "note": "Выберите модель на вкладке «ИИ и расходы». Документ сохранён, но ещё не проверен LLM."}
     report.update(visual_reviews=visual_reviews, visuals_total=len(state.get("visuals", [])),
                   visuals_reviewed=sum(item.get("status") == "read" for item in visual_reviews), source_text_characters=source_length)
@@ -154,10 +155,11 @@ def review(state: State):
         report["uncertainties"] = list(dict.fromkeys([*report["uncertainties"], *answer.uncertainties]))[:12]
     report["model_examined"] = coverage(ranges)
     report["model_name"] = config["model"]
+    report["rejected_findings"] = rejected
     report["mode"] = "failed" if not ranges else "partial" if failed or rejected else "llm"
     report["note"] = ""
     if failed:
-        report["note"] = "LLM не завершила проверку. Показаны только подтверждённые результаты проверенной части; повторите анализ после проверки подключения."
+        report["note"] = "LLM не завершила проверку. Проверьте подключение и повторите анализ."
     if rejected:
         report["note"] += f" Выводов без подтверждённой цитаты отсеяно: {rejected}. Требуется повторная проверка."
     if report["visuals_reviewed"] < report["visuals_total"]:

@@ -376,10 +376,15 @@ def reanalyze(document_id: int):
     report = analyze(row["content"], use_model=True, model_config=config, document_id=document_id,
                      feedback_examples=feedback.examples(row["content"], document_id), visuals=row["visuals"],
                      vision_config=llm.selection("vision"))
-    if report["mode"] != "llm":
-        raise HTTPException(502, (report["note"] or "LLM не завершила анализ.") + " Предыдущий отчёт и расчёты сохранены.")
+    if report["mode"] not in {"llm", "partial"}:
+        raise HTTPException(502, (report["note"].strip() or "LLM не завершила анализ.") + " Предыдущий отчёт и расчёты сохранены.")
     with connect() as db:
         previous = document(db, document_id, lock=True)
+        if report["mode"] == "partial" and (
+            previous["report"]["mode"] == "llm" or previous["report"]["findings"] or previous["estimate"]
+        ):
+            reason = report["note"].strip() or "Модель вернула неполный результат."
+            return {**previous, "reanalyze_notice": reason + " Предыдущий отчёт и расчёты сохранены."}
         old_ids = {implementation.scenario_key(f): str(f["id"]) for f in previous["report"]["findings"]}
         retained = {}
         for finding in report["findings"]:
