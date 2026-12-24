@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import patch
 
-from .analysis import CHUNK_SIZE, Finding, ModelFindings, analyze, chunks, coverage
+from .analysis import CHUNK_SIZE, Finding, ModelFindings, analyze, chunks, coverage, grounded_excerpt
 from .llm import LLMError
 from .feedback import select_examples
 
@@ -18,6 +18,13 @@ def finding(quote, title="Перенос заявки", **overrides):
 
 
 class SemanticAnalysisTests(TestCase):
+    def test_ocr_line_breaks_keep_the_exact_source_excerpt(self):
+        source = "Operator types data.\n\nThen copies the same data."
+        offset, quote = grounded_excerpt(source, "Operator types data. Then copies the same data.")
+        self.assertEqual(offset, 0)
+        self.assertEqual(quote, source)
+        self.assertEqual(grounded_excerpt(source, "Operator deletes all the data.")[0], -1)
+
     def test_keywords_never_create_findings_without_a_model(self):
         report = analyze("Диспетчер вручную переносит данные и ожидает согласования.")
         self.assertEqual(report["mode"], "pending")

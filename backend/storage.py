@@ -92,6 +92,19 @@ def initialize():
             )
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS scenario_clarifications (
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                revision uuid NOT NULL,
+                answers jsonb NOT NULL,
+                context text NOT NULL DEFAULT '',
+                proposal jsonb,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (document_id, scenario_key)
+            )
+        """)
+        db.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS visuals jsonb NOT NULL DEFAULT '[]'::jsonb")
+        db.execute("""
             CREATE INDEX IF NOT EXISTS automation_handoffs_scenario_idx
             ON automation_handoffs (document_id, finding_id, created_at DESC)
         """)

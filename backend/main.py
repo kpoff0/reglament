@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications, llm, feedback
+from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision
 from .analysis import analyze
 from .process_diagrams import build_diagrams, infer_actor
 from .economics import Estimate, calculate
@@ -72,21 +72,31 @@ def store_document(name, source, data, results):
     results["expanded"] += len(data)
     fingerprint = sha256(data).hexdigest()
     with connect() as db:
-        existing = db.execute("SELECT id, name FROM documents WHERE fingerprint = %s", (fingerprint,)).fetchone()
+        existing = db.execute("SELECT id, name, visuals FROM documents WHERE fingerprint = %s", (fingerprint,)).fetchone()
         if existing:
+            if not existing["visuals"] and extension(name) in {".docx", ".pdf"}:
+                _, restored_visuals = vision.extract_document(name, data)
+                if restored_visuals:
+                    db.execute("""UPDATE documents SET visuals = %s, report = jsonb_set(jsonb_set(report,
+                        '{mode}', '"partial"'::jsonb), '{note}', %s) WHERE id = %s""",
+                        (Jsonb(restored_visuals), Jsonb("Иллюстрации добавлены повторной загрузкой. Запустите проверку моделью."), existing["id"]))
+                    results["imported"].append({"id": existing["id"], "name": existing["name"]})
+                    return
+            existing.pop("visuals")
             results["duplicates"].append(existing)
             return
-    content = extract_text(name, data)
+    content, visuals = vision.extract_document(name, data)
     config = llm.selection("analysis")
     report = analyze(content, use_model=bool(config), model_config=config,
-                     feedback_examples=feedback.examples(content) if config else [])
+                     feedback_examples=feedback.examples(content) if config else [],
+                     visuals=visuals, vision_config=llm.selection("vision"))
     with connect() as db:
         row = db.execute("""
-            INSERT INTO documents (fingerprint, name, source, content, report)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO documents (fingerprint, name, source, content, report, visuals)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (fingerprint) DO NOTHING
             RETURNING id, name
-        """, (fingerprint, name, source, content, Jsonb(report))).fetchone()
+        """, (fingerprint, name, source, content, Jsonb(report), Jsonb(visuals))).fetchone()
         if row:
             results["imported"].append(row)
         else:
@@ -141,11 +151,19 @@ def documents():
             FROM documents ORDER BY id DESC
         """).fetchall()
         excluded = feedback.rejected_keys(db, [row["id"] for row in rows])
+        revisions = {(item["document_id"], item["scenario_key"]): str(item["revision"]) for item in db.execute(
+            "SELECT document_id, scenario_key, revision FROM scenario_clarifications WHERE document_id = ANY(%s)",
+            ([row["id"] for row in rows],)).fetchall()}
         for row in rows:
             row["review_findings"] = [item for item in row["review_findings"]
                                       if implementation.scenario_key(item) not in excluded.get(row["id"], set())]
             row["findings"] = len(row["review_findings"])
             row["bottlenecks"] = sum(item["kind"] == "bottleneck" for item in row["review_findings"])
+            row["review_estimates"] = dict(row["review_estimates"] or {})
+            for item in row["review_findings"]:
+                saved = row["review_estimates"].get(str(item["id"]), {})
+                if saved.get("clarification_revision") and str(saved["clarification_revision"]) != revisions.get((row["id"], implementation.scenario_key(item))):
+                    row["review_estimates"].pop(str(item["id"]), None)
             row["estimated"] = any(str(item["id"]) in (row["review_estimates"] or {}) for item in row["review_findings"])
         summaries = implementation.board_reviews(db, rows)
     for row in rows:
@@ -155,12 +173,20 @@ def documents():
 
 
 def document(db, document_id, lock=False):
-    query = "SELECT id, name, source, created_at, report, estimate FROM documents WHERE id = %s"
+    query = "SELECT id, name, source, created_at, report, estimate, visuals FROM documents WHERE id = %s"
     row = db.execute(query + (" FOR UPDATE" if lock else ""), (document_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Документ не найден.")
     row["estimate"] = row["estimate"] or {}
+    row["visuals"] = [{key: value for key, value in item.items() if key != "data_url"} for item in row["visuals"]]
     row["finding_feedback"] = feedback.for_document(db, row)
+    clarification_rows = db.execute("""SELECT scenario_key, revision, answers, context, proposal, updated_at
+                                       FROM scenario_clarifications WHERE document_id = %s""", (document_id,)).fetchall()
+    by_key = {item["scenario_key"]: {key: value for key, value in item.items() if key != "scenario_key"} for item in clarification_rows}
+    row["clarifications"] = {str(item["id"]): by_key[item["signature"]] for item in row["report"]["findings"] if item["signature"] in by_key}
+    for finding_id, saved in row["estimate"].items():
+        if saved.get("clarification_revision"):
+            saved["clarification_outdated"] = str(saved["clarification_revision"]) != str(row["clarifications"].get(finding_id, {}).get("revision"))
     for node in row["report"].get("process_diagrams", {}).get("nodes", []):
         # Older saved drafts gain lanes without another paid model call.
         node["actor"] = infer_actor(node["excerpt"], node.get("actor", ""))
@@ -174,6 +200,18 @@ def get_document(document_id: int):
         return document(db, document_id)
 
 
+@app.get("/api/documents/{document_id}/visuals/{visual_id}")
+def get_visual(document_id: int, visual_id: str):
+    import base64
+    with connect() as db:
+        row = db.execute("SELECT visuals FROM documents WHERE id = %s", (document_id,)).fetchone()
+    visual = next((item for item in (row or {}).get("visuals", []) if item["id"] == visual_id), None)
+    if not visual or not visual.get("data_url"):
+        raise HTTPException(404, "Изображение недоступно.")
+    return Response(base64.b64decode(visual["data_url"].split(",", 1)[1]), media_type="image/jpeg",
+                    headers={"Cache-Control": "private, no-store"})
+
+
 @app.post("/api/documents/{document_id}/process-diagrams")
 def process_diagrams(document_id: int):
     with connect() as db:
@@ -181,8 +219,14 @@ def process_diagrams(document_id: int):
     if not row:
         raise HTTPException(404, "Документ не найден.")
     config = llm.selection("diagrams")
-    draft = build_diagrams(row["content"], row["report"]["findings"], use_model=bool(config),
+    diagram_text, visual_ranges = vision.augmented_text(row["content"], row["report"].get("visual_reviews", []))
+    draft = build_diagrams(diagram_text, row["report"]["findings"], use_model=bool(config),
                            model_config=config, document_id=document_id)
+    for node in draft["nodes"]:
+        for left, right, visual_id, label in visual_ranges:
+            if left <= node["source_offset"] < right:
+                node.update(source_kind="image", visual_id=visual_id, visual_label=label)
+                break
     with connect() as db:
         current = document(db, document_id, lock=True)
         if [implementation.scenario_key(item) for item in current["report"]["findings"]] != [
@@ -323,19 +367,20 @@ def reanalyze(document_id: int):
     if not config:
         raise HTTPException(409, "Выберите модель для анализа на вкладке «ИИ и расходы».")
     with connect() as db:
-        row = db.execute("SELECT content FROM documents WHERE id = %s", (document_id,)).fetchone()
+        row = db.execute("SELECT content, visuals FROM documents WHERE id = %s", (document_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Документ не найден.")
     report = analyze(row["content"], use_model=True, model_config=config, document_id=document_id,
-                     feedback_examples=feedback.examples(row["content"], document_id))
+                     feedback_examples=feedback.examples(row["content"], document_id), visuals=row["visuals"],
+                     vision_config=llm.selection("vision"))
     if report["mode"] != "llm":
         raise HTTPException(502, (report["note"] or "LLM не завершила анализ.") + " Предыдущий отчёт и расчёты сохранены.")
     with connect() as db:
         previous = document(db, document_id, lock=True)
-        old_ids = {(f["title"], f["excerpt"]): str(f["id"]) for f in previous["report"]["findings"]}
+        old_ids = {implementation.scenario_key(f): str(f["id"]) for f in previous["report"]["findings"]}
         retained = {}
         for finding in report["findings"]:
-            old_id = old_ids.get((finding["title"], finding["excerpt"]))
+            old_id = old_ids.get(implementation.scenario_key(finding))
             if old_id in previous["estimate"]:
                 retained[str(finding["id"])] = previous["estimate"][old_id]
         db.execute("UPDATE documents SET report = %s, estimate = %s WHERE id = %s",
@@ -344,17 +389,62 @@ def reanalyze(document_id: int):
 
 
 @app.put("/api/documents/{document_id}/estimate/{finding_id}")
-def estimate(document_id: int, finding_id: int, assumptions: Estimate):
+def estimate(document_id: int, finding_id: int, assumptions: clarifications.EstimateRequest):
     if assumptions.after > assumptions.before:
         raise HTTPException(422, "Время после автоматизации должно быть не больше исходного.")
     with connect() as db:
         current = document(db, document_id, lock=True)
-        scenario(current, finding_id)
+        finding = scenario(current, finding_id)
+        if assumptions.signature and assumptions.signature != implementation.scenario_key(finding):
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        if assumptions.clarification_revision:
+            saved = clarifications.load(db, document_id, implementation.scenario_key(finding))
+            if not saved or str(saved["revision"]) != str(assumptions.clarification_revision):
+                raise HTTPException(409, "Ответы изменились. Подготовьте данные заново.")
         amount = current["implementation_reviews"].get(str(finding_id), {}).get("amount")
         result = calculate(assumptions, amount)
+        if assumptions.clarification_revision:
+            result["clarification_revision"] = str(assumptions.clarification_revision)
         current["estimate"][str(finding_id)] = result
         db.execute("UPDATE documents SET estimate = %s WHERE id = %s", (Jsonb(current["estimate"]), document_id))
     return result
+
+
+@app.put("/api/documents/{document_id}/findings/{finding_id}/clarifications")
+def save_clarifications(document_id: int, finding_id: int, answers: clarifications.Answers):
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id)
+        if implementation.scenario_key(finding) != answers.signature:
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        return clarifications.save(db, document_id, answers)
+
+
+@app.post("/api/documents/{document_id}/findings/{finding_id}/clarifications/analyze")
+def analyze_clarifications(document_id: int, finding_id: int, answers: clarifications.Answers):
+    config = llm.selection("clarification")
+    if not config:
+        raise HTTPException(409, "Выберите модель для ответов на вкладке «ИИ и расходы».")
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id)
+        if implementation.scenario_key(finding) != answers.signature:
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        saved = clarifications.save(db, document_id, answers)
+    try:
+        proposal = clarifications.propose(finding, answers, config, document_id)
+    except llm.LLMError as error:
+        raise HTTPException(502, str(error) + " Ответы сохранены, предыдущий расчёт не изменён.") from None
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        if implementation.scenario_key(scenario(current, finding_id)) != answers.signature:
+            raise HTTPException(409, "Сценарий изменился во время подготовки данных.")
+        row = db.execute("""UPDATE scenario_clarifications SET proposal = %s WHERE document_id = %s
+            AND scenario_key = %s AND revision = %s RETURNING revision, answers, context, proposal, updated_at""",
+            (Jsonb(proposal), document_id, answers.signature, saved["revision"])).fetchone()
+        if not row:
+            raise HTTPException(409, "Ответы изменились во время анализа. Подготовьте данные заново.")
+        return row
 
 
 if DIST.is_dir():

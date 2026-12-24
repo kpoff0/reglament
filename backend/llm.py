@@ -16,7 +16,8 @@ from .storage import connect
 
 router = APIRouter(prefix="/api/llm", tags=["LLM"])
 BASE = "https://openrouter.ai/api/v1"
-TASKS = {"analysis": "Анализ регламента", "diagrams": "Схемы AS-IS / TO-BE"}
+TASKS = {"analysis": "Анализ регламента", "diagrams": "Схемы AS-IS / TO-BE",
+         "clarification": "Ответы и данные для расчёта", "vision": "Фотографии и скриншоты"}
 
 
 class LLMError(ValueError):
@@ -73,7 +74,8 @@ def fetch_models(account):
     response.raise_for_status()
     return [{"id": item["id"], "name": item.get("name", item["id"]),
              "context_length": item.get("context_length"), "pricing": item.get("pricing") or {},
-             "supported_parameters": item.get("supported_parameters", [])}
+             "supported_parameters": item.get("supported_parameters", []),
+             "input_modalities": (item.get("architecture") or {}).get("input_modalities", ["text"])}
             for item in response.json()["data"]
             if "text" in (item.get("architecture") or {}).get("output_modalities", ["text"])]
 
@@ -120,6 +122,8 @@ def selection(task):
     saved = selections()
     if task in saved:
         return saved[task]
+    if task in {"clarification", "vision"} and saved.get("analysis"):
+        return saved["analysis"]
     # Preserve existing Ollama installations until an explicit task choice is saved.
     if os.getenv("OLLAMA_URL") and os.getenv("OLLAMA_MODEL"):
         return {"account_id": "local", "model": os.environ["OLLAMA_MODEL"]}
@@ -172,6 +176,8 @@ class Choice(BaseModel):
 class TaskChoices(BaseModel):
     analysis: Choice | None = None
     diagrams: Choice | None = None
+    clarification: Choice | None = None
+    vision: Choice | None = None
 
 
 @router.put("/settings")
@@ -179,7 +185,7 @@ def save_settings(choices: TaskChoices):
     try:
         configured = {item["id"]: item for item in accounts()}
         catalogs = {}
-        for choice in (choices.analysis, choices.diagrams):
+        for task, choice in ((task, getattr(choices, task)) for task in TASKS):
             if choice is None:
                 continue
             if choice.account_id == "local":
@@ -189,9 +195,11 @@ def save_settings(choices: TaskChoices):
             if choice.account_id not in configured:
                 raise LLMError("Подключение не найдено в .env.")
             if choice.account_id not in catalogs:
-                catalogs[choice.account_id] = {item["id"] for item in fetch_models(configured[choice.account_id])}
+                catalogs[choice.account_id] = {item["id"]: item for item in fetch_models(configured[choice.account_id])}
             if choice.model not in catalogs[choice.account_id]:
                 raise LLMError("Модель недоступна для выбранного ключа. Обновите список моделей.")
+            if task == "vision" and "image" not in catalogs[choice.account_id][choice.model]["input_modalities"]:
+                raise LLMError("Для изображений нужна модель с поддержкой image.")
     except (LLMError, httpx.HTTPError, KeyError, TypeError, ValueError):
         raise HTTPException(422, "Не удалось проверить выбранные модели. Проверьте подключения и обновите список.") from None
     value = choices.model_dump(mode="json")
@@ -215,9 +223,17 @@ def complete(task, config, schema, messages, document_id=None):
     started, usage, status = monotonic(), {}, "error"
     try:
         if config["account_id"] == "local":
+            local_messages = []
+            for message in messages:
+                if isinstance(message["content"], list):
+                    local_messages.append({"role": message["role"],
+                        "content": "\n".join(part["text"] for part in message["content"] if part["type"] == "text"),
+                        "images": [part["image_url"]["url"].split(",", 1)[1] for part in message["content"] if part["type"] == "image_url"]})
+                else:
+                    local_messages.append(message)
             response = httpx.post(os.environ["OLLAMA_URL"].rstrip("/") + "/api/chat", json={
                 "model": config["model"], "stream": False, "format": schema.model_json_schema(),
-                "options": {"temperature": 0, "num_ctx": 8192}, "messages": messages,
+                "options": {"temperature": 0, "num_ctx": 8192}, "messages": local_messages,
             }, timeout=120)
             response.raise_for_status()
             data = response.json()

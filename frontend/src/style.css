@@ -317,7 +317,7 @@ form > .muted { margin-top: 9px; }
 .feedback-form { position: absolute; z-index: 3; right: 0; top: 26px; width: min(390px, 100%); background: var(--surface); padding: 14px; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 7px 25px #352a3b22; }
 .feedback-form label { font-size: 12px; }
 .feedback-form textarea { width: 100%; resize: vertical; }
-.feedback-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px; }
+.feedback-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; }
 .finding-business-case { background: #f3f6f1; border-radius: 8px; padding: 11px; margin: 12px 0; }
 .finding-business-case summary, .report-uncertainties summary, .rejected-findings summary { cursor: pointer; font-size: 12px; }
 .finding-business-case ul, .report-uncertainties ul { padding-left: 18px; font-size: 12px; color: var(--muted); }
@@ -327,6 +327,23 @@ form > .muted { margin-top: 9px; }
 .rejected-findings h3 { font-size: 14px; }
 .rejected-findings p { font-size: 12px; color: var(--muted); white-space: pre-wrap; margin: 7px 0; }
 .workflow-analysis-state { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
+.clarification-form { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.clarification-form summary, .clarification-proposal summary { font-size: 13px; font-weight: 650; cursor: pointer; }
+.clarification-form label { margin-top: 12px; font-size: 12px; }
+.clarification-form textarea { width: 100%; resize: vertical; font-size: 13px; }
+.clarification-form > p, .clarification-proposal p { margin: 8px 0; font-size: 12px; }
+.clarification-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0; }
+.clarification-proposal { padding: 10px; margin-top: 10px; background: #edf2eb; border-radius: 8px; font-size: 12px; }
+.clarification-proposal details > div { margin: 10px 0; }
+.clarification-proposal blockquote { margin: 5px 0; padding-left: 8px; border-left: 2px solid #9cad96; }
+.calculator-input-heading { font-size: 14px; margin: 0 0 12px; }
+.report-visuals { padding: 14px; background: #edf2f8; border: 1px solid #d5dee8; border-radius: 9px; margin: 14px 0; font-size: 13px; }
+.report-visuals summary { cursor: pointer; }
+.report-visuals article { margin-top: 12px; padding-top: 12px; border-top: 1px solid #d5dee8; }
+.report-visuals article > a { display: inline-block; margin-left: 12px; }
+.report-visuals p { margin: 8px 0; }
+.visual-transcription { white-space: pre-wrap; overflow-wrap: anywhere; }
+.finding-visual-source { color: #355f83; }
 .process-change-dot { height: 8px; width: 8px; background: #ffd58a; border-radius: 50%; }
 .process-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 0 8px; font-size: 11px; color: var(--muted); }
 .process-legend span { display: inline-flex; align-items: center; gap: 6px; }

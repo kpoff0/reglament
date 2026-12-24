@@ -42,10 +42,18 @@ def terms(text):
     return {word[:5] for word in re.findall(r"[а-яёa-z]{5,}", text.casefold())}
 
 
+def useful_reason(reason):
+    words = re.findall(r"[а-яёa-z0-9]+", reason.casefold())
+    generic = {"не", "нет", "нам", "мне", "это", "надо", "нужно", "нужна", "нужен", "нужны", "просто", "хочу", "хотим", "актуально", "неактуально", "неинтересно", "убрать", "исключить", "сценарий", "автоматизация", "и", "всё", "все", "спасибо", "потому", "что"}
+    return bool(reason.strip()) and len(words) >= 3 and bool(set(words) - generic)
+
+
 def select_examples(text, rows, document_id=None):
     words = terms(text)
     scored = []
     for row in rows:
+        if not useful_reason(row["reason"]):
+            continue
         sample = row["snapshot"]
         overlap = len(words & terms(sample["excerpt"] + " " + sample["proposal"]))
         same = document_id is not None and row["document_id"] == document_id

@@ -1,5 +1,6 @@
 """Semantic opportunity review; citations ground findings, they do not detect them."""
 import json
+import re
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -7,6 +8,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
 from .llm import complete, LLMError
+from .vision import read_visuals, augmented_text
 
 CHUNK_SIZE = 10_000
 OVERLAP = 600
@@ -43,6 +45,7 @@ SYSTEM = """Ты анализируешь смысл производствен�
 суждение лишь потому, что их выполняет человек. Объясни, какую часть можно улучшить,
 сохрани контроль, ответственность и обработку исключений. Не выдумывай проблемы и системы.
 Цитата excerpt должна быть дословным непрерывным отрывком именно текущего фрагмента.
+Не переводи цитату на другой язык, в том числе в распознанном тексте иллюстраций.
 economic_reason — короткое обоснование ожидаемой пользы, не денежное обещание.
 Высвобожденное время не равно автоматически сокращению фонда оплаты труда.
 time_assumption — краткая гипотеза о масштабе экономии времени и её допущениях.
@@ -64,6 +67,8 @@ class State(TypedDict, total=False):
     model_config: dict | None
     document_id: int | None
     feedback_examples: list[dict]
+    visuals: list[dict]
+    vision_config: dict | None
     report: dict
 
 
@@ -89,12 +94,28 @@ def coverage(ranges):
     return total
 
 
+def grounded_excerpt(fragment, quote):
+    offset = fragment.find(quote)
+    if offset >= 0:
+        return offset, quote
+    # PDF/OCR paragraphs may contain extra line breaks. Accept only whitespace changes,
+    # then retain the source substring rather than the model's normalized quotation.
+    pattern = r"\s+".join(re.escape(part) for part in quote.split())
+    match = re.search(pattern, fragment) if pattern else None
+    return (match.start(), match.group(0)) if match else (-1, quote)
+
+
 def review(state: State):
     text, config = state["text"], state.get("model_config")
+    source_length = len(text)
+    visual_reviews = read_visuals(state.get("visuals", []), state.get("vision_config"), state.get("document_id")) if config and state.get("visuals") else []
+    text, visual_ranges = augmented_text(text, visual_reviews)
     report = {"findings": [], "mode": "pending", "examined": len(text), "model_examined": 0,
               "analysis_version": 2, "chunks_total": len(list(chunks(text))), "chunks_completed": 0,
               "uncertainties": [], "feedback_examples_used": len(state.get("feedback_examples", [])),
               "note": "Выберите модель на вкладке «ИИ и расходы». Документ сохранён, но ещё не проверен LLM."}
+    report.update(visual_reviews=visual_reviews, visuals_total=len(state.get("visuals", [])),
+                  visuals_reviewed=sum(item.get("status") == "read" for item in visual_reviews), source_text_characters=source_length)
     if not config:
         return {"report": report}
     ranges, findings, rejected = [], [], 0
@@ -115,7 +136,7 @@ def review(state: State):
         report["chunks_completed"] += 1
         for item in answer.findings:
             quote = item.excerpt.strip()
-            offset = fragment.find(quote)
+            offset, quote = grounded_excerpt(fragment, quote)
             if offset < 0:
                 rejected += 1
                 continue
@@ -124,7 +145,12 @@ def review(state: State):
                             and absolute < other["source_offset"] + len(other["excerpt"])
                             and other["source_offset"] < absolute + len(quote) for other in findings)
             if not duplicate:
-                findings.append({**item.model_dump(), "excerpt": quote, "source_offset": absolute})
+                found = {**item.model_dump(), "excerpt": quote, "source_offset": absolute, "source_kind": "text"}
+                for left, right, visual_id, label in visual_ranges:
+                    if left <= absolute and absolute + len(quote) <= right:
+                        found.update(source_kind="image", visual_id=visual_id, visual_label=label)
+                        break
+                findings.append(found)
         report["uncertainties"] = list(dict.fromkeys([*report["uncertainties"], *answer.uncertainties]))[:12]
     report["model_examined"] = coverage(ranges)
     report["model_name"] = config["model"]
@@ -134,6 +160,9 @@ def review(state: State):
         report["note"] = "LLM не завершила проверку. Показаны только подтверждённые результаты проверенной части; повторите анализ после проверки подключения."
     if rejected:
         report["note"] += f" Выводов без подтверждённой цитаты отсеяно: {rejected}. Требуется повторная проверка."
+    if report["visuals_reviewed"] < report["visuals_total"]:
+        report["mode"] = "partial" if ranges else "failed"
+        report["note"] += " Не все иллюстрации прочитаны: выберите vision-модель или проверьте качество изображений."
     if len(findings) > MAX_FINDINGS:
         report["note"] += f" Показаны первые {MAX_FINDINGS} сценария; остальные требуют отдельного разбора."
     report["findings"] = [{"id": index, **item} for index, item in enumerate(
@@ -148,8 +177,9 @@ builder.add_edge("semantic_review", END)
 graph = builder.compile()
 
 
-def analyze(text, use_model=False, model_config=None, document_id=None, feedback_examples=None):
+def analyze(text, use_model=False, model_config=None, document_id=None, feedback_examples=None, visuals=None, vision_config=None):
     with tracing_context(enabled=False):
         result = graph.invoke({"text": text, "model_config": model_config if use_model else None,
-                               "document_id": document_id, "feedback_examples": feedback_examples or []})
+                               "document_id": document_id, "feedback_examples": feedback_examples or [],
+                               "visuals": visuals or [], "vision_config": vision_config})
     return result["report"]

@@ -31,7 +31,7 @@ def verify(base_url, check_saved):
         print(f"Native PostgreSQL: {version}")
         print(f"Cluster started at: {boot}")
 
-        with httpx.Client(base_url=base_url, timeout=30, headers={"X-Reglament": "1"}, trust_env=False) as client:
+        with httpx.Client(base_url=base_url, timeout=180, headers={"X-Reglament": "1"}, trust_env=False) as client:
             assert client.get("/").raise_for_status().headers["content-type"].startswith("text/html")
             if check_saved:
                 listing = client.get("/api/documents").raise_for_status().json()
@@ -45,8 +45,12 @@ def verify(base_url, check_saved):
             report = client.get(document_url).raise_for_status().json()
             findings = report["report"]["findings"]
             original = SAMPLE.read_text(encoding="utf-8")
-            assert len(findings) == 6 and all(item["excerpt"] in original for item in findings)
-            finding = next(item for item in findings if "Ручной перенос" in item["title"])
+            assert report["report"]["mode"] == "llm", "Configure an analysis model and complete the semantic review first."
+            assert findings and all(item["excerpt"] in original for item in findings)
+            if check_saved:
+                finding = next(item for item in findings if report["estimate"].get(str(item["id"]), {}).get("net") == 10000)
+            else:
+                finding = next((item for item in findings if "перенос" in item["title"].lower()), findings[0])
             finding_id = str(finding["id"])
             if not check_saved:
                 assert client.put(f"{document_url}/estimate/{finding_id}", json={}).status_code == 422

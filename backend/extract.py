@@ -66,7 +66,7 @@ def pdf_text(data):
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
-def extract_text(name, data):
+def extract_text(name, data, allow_empty=False):
     if len(data) > MAX_FILE:
         raise ImportError("Размер документа превышает 20 МБ.")
     suffix = extension(name)
@@ -93,7 +93,7 @@ def extract_text(name, data):
     else:
         raise ImportError("Поддерживаются DOCX, PDF, TXT и MD.")
     content = re.sub(r"[ \t]+", " ", content.replace("\r\n", "\n")).strip()
-    if not content:
+    if not content and not allow_empty:
         raise ImportError("Текст не найден. Для сканов PDF нужен предварительный OCR.")
     if len(content) > MAX_TEXT:
         raise ImportError("Текст превышает 100 000 символов. Разделите его на несколько документов.")

@@ -9,7 +9,7 @@ RUN pnpm build
 FROM python:3.12-slim
 ARG TARGETARCH
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils libstdc++6 \
     && case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
     && curl -fsSL "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-${arch}.tar.xz" -o /tmp/7zip.tar.xz \
     && tar -xJf /tmp/7zip.tar.xz -C /usr/local/bin 7zz \

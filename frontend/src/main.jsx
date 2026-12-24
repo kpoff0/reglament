@@ -10,6 +10,7 @@ import { ReglamentMark, Workflow } from './workflow.jsx';
 import { ProcessDiagrams } from './process-diagrams.jsx';
 import { LLMSettings } from './llm-settings.jsx';
 import { FindingFeedback } from './finding-feedback.jsx';
+import { Clarifications } from './clarifications.jsx';
 import './style.css';
 
 const sources = {
@@ -141,19 +142,20 @@ function Savings({ documents, open }) {
 }
 
 const fields = [
-  ['frequency', 'Операций в месяц', '120', '1'],
+  ['frequency', 'Операций в месяц', '120', '0.01'],
   ['before', 'Время до, мин', '12', '0.01'],
   ['after', 'Время после, мин', '3', '0.01'],
   ['hourly_cost', 'Стоимость часа, ₽', '800', '0.01'],
   ['monthly_cost', 'Расходы в месяц, ₽', '0', '0.01'],
 ];
 
-function Calculator({ documentId, finding, saved, review, onSaved }) {
+function Calculator({ documentId, finding, saved, review, clarification, onClarificationSaved, onSaved }) {
   const [inputs, setInputs] = useState(saved?.inputs || {});
   const result = saved;
   const [draft, setDraft] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [clarificationRevision, setClarificationRevision] = useState(saved?.clarification_revision || null);
   async function submit(event) {
     event.preventDefault();
     setLoading(true); setError('');
@@ -161,6 +163,8 @@ function Calculator({ documentId, finding, saved, review, onSaved }) {
       const current = await api('/documents/' + documentId + '/estimate/' + finding.id, json('PUT', {
         ...Object.fromEntries(fields.filter(([name]) => name !== 'monthly_cost').map(([name]) => [name, inputs[name]])),
         monthly_cost: inputs.monthly_cost || 0,
+        signature: finding.signature,
+        clarification_revision: clarificationRevision,
       }));
       setDraft(false); onSaved(finding.id, current);
     } catch (issue) { setError(issue.message); }
@@ -168,16 +172,21 @@ function Calculator({ documentId, finding, saved, review, onSaved }) {
   }
   return <section className="surface calculator">
     <div className="section-title"><span className="tile-icon blue"><Zap size={19} /></span><div><h2>Потенциальная экономия</h2><p>{finding.title}</p></div></div>
+    <Clarifications api={api} documentId={documentId} finding={finding} saved={clarification}
+      onSaved={onClarificationSaved}
+      onChanged={() => { setDraft(true); setClarificationRevision(null); }}
+      onInputs={(values, revision) => { setInputs(values); setClarificationRevision(revision); setDraft(true); }} />
+    <h3 className="calculator-input-heading">Проверьте исходные числа</h3>
     <form onSubmit={submit}>
-      <div className="field-grid">{fields.map(([name, label, placeholder, step], index) => <label key={name}>{label}<input type="number" step={step} min={index < 2 ? step : '0'} value={inputs[name] ?? ''} required={index < 4} placeholder={placeholder} disabled={loading} onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }); setDraft(true); }} /></label>)}</div>
+      <div className="field-grid">{fields.map(([name, label, placeholder, step], index) => <label key={name}>{label}<input type="number" step={step} min={index < 2 ? step : '0'} value={inputs[name] ?? ''} required placeholder={placeholder} disabled={loading} onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }); setDraft(true); }} /></label>)}</div>
       <p className="implementation-cost"><strong>Стоимость внедрения.</strong> {review?.amount != null
         ? format.format(Number(review.amount)) + ' ₽ · оценка специалиста'
         : review ? 'Ожидает оценки специалиста' : 'Появится после оценки специалистом'}</p>
-      <button className="button primary" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Рассчитать и сохранить</button>
+      <button className="button primary" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Подтвердить числа и рассчитать</button>
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
     {result && <div className="calculation-result" aria-live="polite">
-      {draft && <p className="small muted">Показан предыдущий расчёт.</p>}
+      {(draft || result.clarification_outdated) && <p className="small muted">Показан предыдущий расчёт. Ответы или числа изменились — требуется новый расчёт.</p>}
       <div className="result-grid">
         <div><strong>{format.format(result.hours)} ч</strong><small>высвобождается в месяц</small></div>
         <div><strong>{format.format(result.net)} ₽</strong><small>чистый эффект в месяц</small></div>
@@ -368,6 +377,16 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
     {report.note && <p className="note">{report.note}</p>}
     {['rules', 'hybrid'].includes(report.mode) && <p className="note">Это ранее сохранённый результат. Для смысловой проверки и оценки полезности автоматизаций выберите LLM во вкладке «ИИ и расходы» и нажмите «Проверить моделью».</p>}
     {report.analysis_version === 2 && <p className="muted small">Проверено {format.format(report.model_examined)} из {format.format(report.examined)} символов · фрагментов {report.chunks_completed} из {report.chunks_total}{report.model_name && ' · ' + report.model_name}{report.feedback_examples_used > 0 && ' · учтено примеров обратной связи: ' + report.feedback_examples_used}</p>}
+    {document.visuals?.length > 0 && <details className="report-visuals"><summary>Иллюстрации регламента · {report.visuals_reviewed || 0} из {document.visuals.length} прочитано</summary>
+      <p className="muted small">Текст и связи на картинках распознаёт vision-модель. Результат может содержать ошибки — сверяйте его с изображением.</p>
+      {document.visuals.map((visual) => {
+        const reading = report.visual_reviews?.find((item) => item.id === visual.id);
+        return <article key={visual.id}><strong>{visual.label}</strong>{!visual.error && <a href={`/api/documents/${id}/visuals/${visual.id}`} target="_blank" rel="noreferrer">Открыть изображение</a>}
+          {reading?.status === 'read' ? <><p>{reading.description}</p><details><summary>Распознанный текст</summary><p className="visual-transcription">{reading.transcription}</p></details>
+            {reading.limitations?.map((text, index) => <p className="note" key={index}>{text}</p>)}</> : <p className="note">{visual.error || reading?.error || 'Изображение ещё не прочитано. Запустите проверку моделью.'}</p>}
+        </article>;
+      })}
+    </details>}
     {report.uncertainties?.length > 0 && <details className="report-uncertainties"><summary>Что нужно уточнить в регламенте</summary><ul>{report.uncertainties.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
     <ProcessDiagrams key={id} documentId={id} report={{ ...report, findings: activeFindings }} model={diagramModel} api={api} refresh={refresh} disabled={checking} onBusyChange={setDiagramBusy}
       onFinding={(findingId) => { setSelected(findingId); window.document.getElementById('finding-' + findingId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} />
@@ -377,7 +396,8 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
         {activeFindings.map((item) => <article id={'finding-' + item.id} className={'surface finding ' + (selected === item.id ? 'active' : '')} key={item.id}>
           <div className="finding-head-row"><div className="finding-meta"><span className={'pill ' + (item.kind === 'bottleneck' ? 'amber' : 'green')}>{item.kind === 'bottleneck' ? 'Узкое место' : 'Рутинная операция'}</span>{estimate[item.id] && <span className="saved"><Check size={14} /> Расчёт сохранён</span>}</div>
             <FindingFeedback api={api} documentId={id} finding={item} saved={feedback[item.id]} onSaved={(current) => { setSelected(null); refresh(current); }} /></div>
-          <h3>{item.title}</h3><blockquote>«{item.excerpt}»</blockquote>
+          <h3>{item.title}</h3>{item.source_kind === 'image' && <p className="finding-visual-source">Распознано по изображению · <a href={`/api/documents/${id}/visuals/${item.visual_id}`} target="_blank" rel="noreferrer">{item.visual_label}</a> · проверьте визуально</p>}
+          <blockquote>«{item.excerpt}»</blockquote>
           <p>{item.risk}</p><p><strong>Сценарий.</strong> {item.proposal}</p>
           {item.economic_reason && <div className="finding-business-case"><span className={'pill ' + (item.value_status === 'needs_data' ? 'amber' : 'green')}>{item.value_status === 'needs_data' ? 'Эффект нужно уточнить' : 'Есть основания ожидать пользу'}</span>
             <p><strong>Зачем автоматизировать.</strong> {item.economic_reason}</p>
@@ -393,7 +413,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
             <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
             <button className="text-button" onClick={() => setSending(item)}><Send size={16} /> Передать на автоматизацию</button>
           </div>
-          {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} onSaved={saved} /></div>}
+          {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} clarification={document.clarifications?.[item.id]} onClarificationSaved={() => api('/documents/' + id).then(refresh)} onSaved={saved} /></div>}
         </article>)}
         {rejectedFindings.length > 0 && <details className="surface rejected-findings"><summary>Исключённые сценарии · {rejectedFindings.length}</summary>
           {rejectedFindings.map((item) => <article key={item.id}><h3>{item.title}</h3><p>{feedback[item.id].reason || 'Причина не указана'}</p>
@@ -404,7 +424,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
             <FindingFeedback api={api} documentId={id} finding={{ ...item.snapshot, signature: item.scenario_key }} saved={item} historical onSaved={refresh} /></article>)}
         </details>}
       </section>
-      {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
+      {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} clarification={document.clarifications?.[finding.id]} onClarificationSaved={() => api('/documents/' + id).then(refresh)} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
     {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} onCreated={onHandoff} />}
   </>;

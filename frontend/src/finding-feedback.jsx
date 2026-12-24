@@ -7,12 +7,12 @@ export function FindingFeedback({ api, documentId, finding, saved, onSaved, hist
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const rejected = saved?.decision === 'rejected';
-  async function send(decision) {
+  async function send(decision, explanation = reason) {
     setBusy(true); setIssue('');
     try {
       const current = historical ? await api(`/documents/${documentId}/feedback/${finding.signature}/restore`, { method: 'PUT' }) : await api(`/documents/${documentId}/findings/${finding.id}/feedback`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ signature: finding.signature, decision, reason: reason.trim() }),
+        body: JSON.stringify({ signature: finding.signature, decision, reason: explanation.trim() }),
       });
       setOpen(false); onSaved(current);
     } catch (failure) { setIssue(failure.message); }
@@ -24,9 +24,10 @@ export function FindingFeedback({ api, documentId, finding, saved, onSaved, hist
     {open && <form className="feedback-form" onSubmit={(event) => { event.preventDefault(); send('rejected'); }}>
       <label>Почему автоматизация здесь не нужна?<textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={1500} rows={3}
         placeholder="Например: операция выполняется раз в год; цена внедрения не окупится" /></label>
-      <p className="muted small">Причина необязательна. С пояснением LLM сможет учитывать этот пример при следующих похожих анализах. Это не переобучение модели.</p>
+      <p className="muted small">Без причины сценарий только скрывается и не передаётся LLM как пример. Для будущих анализов полезно конкретное пояснение, а не просто «не нужно».</p>
       <div className="feedback-actions"><button type="button" className="text-button" onClick={() => setOpen(false)} disabled={busy}>Отмена</button>
-        <button className="button secondary" disabled={busy}>{busy && <LoaderCircle size={14} className="spin" />} Исключить сценарий</button></div>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => send('rejected', '')}>Исключить без причины</button>
+        <button className="button primary" disabled={busy || !reason.trim()}>{busy && <LoaderCircle size={14} className="spin" />} Исключить с пояснением</button></div>
     </form>}
     {issue && <p className="form-error" role="alert">{issue}</p>}
   </div>;

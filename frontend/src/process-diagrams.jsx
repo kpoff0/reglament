@@ -95,7 +95,9 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
         <p className="muted small process-hint">Вся схема помещается в окне. Блоки и текст подстраиваются автоматически; длинный процесс переносится на следующие строки по стрелкам. Нажмите на действие, чтобы прочитать его целиком.</p>
         {chosen && <aside className="process-step-detail" aria-label="Подробности действия">
           <div className="process-detail-heading"><h3>{chosen.title}</h3><button className="icon-btn" aria-label="Закрыть подробности действия" onClick={() => setSelected(null)}><X size={18} /></button></div>
-          <p className="muted small">Участник: {chosen.actor}</p><blockquote>{chosen.excerpt}</blockquote>
+          <p className="muted small">Участник: {chosen.actor}</p>
+          {chosen.source_kind === 'image' && <p className="muted small">Распознано по изображению: <a href={`/api/documents/${documentId}/visuals/${chosen.visual_id}`} target="_blank" rel="noreferrer">{chosen.visual_label}</a>. Требуется визуальная проверка.</p>}
+          <blockquote>{chosen.excerpt}</blockquote>
           {chosen.changes.length > 0 ? <><h4>Предлагаемые изменения</h4>{chosen.changes.map((item) => <div className="process-detail-proposal" key={item.id}><p>{item.proposal}</p><button className="text-button" onClick={() => onFinding(item.id)}>Открыть сценарий</button></div>)}
             <p className="muted small">Дорожка автоматизации показывает предложение. Участие человека и обработку исключений нужно согласовать.</p></> : <p className="muted small">Для этого действия изменения не выбраны.</p>}
         </aside>}

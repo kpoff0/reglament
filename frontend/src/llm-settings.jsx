@@ -55,7 +55,8 @@ export function LLMSettings({ api, onSaved }) {
         <label>Поиск модели<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название модели или подключения" /></label>
         <div className="llm-task-grid">{Object.entries(data.tasks).map(([task, title]) => {
           const current = encode(choices[task]);
-          const options = visible.some((option) => option.value === current) ? visible : [...allOptions.filter((option) => option.value === current), ...visible];
+          const eligible = task === 'vision' ? visible.filter((option) => option.model?.input_modalities?.includes('image') || !option.model) : visible;
+          const options = eligible.some((option) => option.value === current) ? eligible : [...allOptions.filter((option) => option.value === current), ...eligible];
           const missing = current && !allOptions.some((option) => option.value === current);
           const chosen = allOptions.find((option) => option.value === current)?.model;
           return <label key={task}>{title}

@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class Estimate(BaseModel):
-    frequency: int = Field(gt=0, le=1_000_000)
+    frequency: Decimal = Field(gt=0, le=1_000_000, max_digits=10, decimal_places=2)
     before: Decimal = Field(gt=0, le=100_000, max_digits=10, decimal_places=2)
     after: Decimal = Field(ge=0, le=100_000, max_digits=10, decimal_places=2)
     hourly_cost: Decimal = Field(ge=0, le=10_000_000, max_digits=12, decimal_places=2)
@@ -16,7 +16,7 @@ def calculate(assumptions, cost=None):
     gross = hours * assumptions.hourly_cost
     net = gross - assumptions.monthly_cost
     return {
-        "inputs": assumptions.model_dump(mode="json"),
+        "inputs": assumptions.model_dump(mode="json", include={"frequency", "before", "after", "hourly_cost", "monthly_cost"}),
         "implementation_cost": float(cost) if cost is not None else None,
         "hours": float(round(hours, 2)),
         "gross": float(round(gross, 2)),

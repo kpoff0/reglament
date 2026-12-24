@@ -20,6 +20,8 @@ class ReviewAnswer(BaseModel):
 
 def scenario_key(finding):
     snapshot = [finding[key] for key in ("kind", "title", "excerpt", "proposal")]
+    if finding.get("source_kind") == "image":
+        snapshot.extend(["image", finding.get("visual_id", "")])
     return sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -148,7 +150,10 @@ def accept_review(db, token, answer):
         finding_id = str(finding["id"])
         if finding_id in estimates and scenario_key(finding) == row["scenario_key"]:
             assumptions = Estimate.model_validate(estimates[finding_id]["inputs"])
+            revision = estimates[finding_id].get("clarification_revision")
             estimates[finding_id] = calculate(assumptions, answer.amount)
+            if revision:
+                estimates[finding_id]["clarification_revision"] = revision
             db.execute("UPDATE documents SET estimate = %s WHERE id = %s", (Jsonb(estimates), current["id"]))
             break
     return public_review(row), row["handoff_id"] if row["inbox_id"] else None
