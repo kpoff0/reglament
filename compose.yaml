@@ -14,6 +14,8 @@ services:
       retries: 20
   app:
     build: .
+    env_file:
+      - .env
     environment:
       PGHOST: db
       PGUSER: reglament
