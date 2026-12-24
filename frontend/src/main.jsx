@@ -471,6 +471,9 @@ function App() {
 
   function go(next) {
     navigation.current += 1;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('document');
+    window.history.replaceState(null, '', url);
     setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
     if (next === 'library') reload().catch((issue) => setError(issue.message));
     window.scrollTo(0, 0);
@@ -482,6 +485,9 @@ function App() {
     try {
       const selected = await api('/documents/' + id);
       if (active === navigation.current) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('document', String(id));
+        window.history.replaceState(null, '', url);
         setInitialFinding(findingId); setDocument(selected); window.scrollTo(0, 0);
       }
     } catch (issue) {

@@ -1,13 +1,22 @@
 from decimal import Decimal
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
-from .clarifications import Answers, Proposal, propose
+from .clarifications import Answers, Proposal, propose, save
 from .economics import Estimate, calculate
 from .feedback import useful_reason
 
 
 class ClarificationTests(TestCase):
+    def test_empty_follow_up_question_does_not_change_answer_revision(self):
+        previous = {"revision": "existing", "answers": [{"question": "Как часто?", "answer": "240 в месяц"}], "context": ""}
+        answers = Answers(signature="a" * 64, answers=[{"question": "Как часто?", "answer": "240 в месяц"},
+                                                      {"question": "Дополнительный вопрос?", "answer": ""}])
+        db = MagicMock()
+        with patch("backend.clarifications.load", return_value=previous):
+            self.assertEqual(save(db, 1, answers)["revision"], "existing")
+        db.execute.assert_not_called()
+
     def proposal(self):
         return Proposal.model_validate({"values": {
             key: {"value": value, "evidence": evidence, "basis": "Из ответа владельца процесса.", "status": "provided"}

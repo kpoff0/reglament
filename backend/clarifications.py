@@ -61,7 +61,10 @@ def load(db, document_id, signature):
 
 def save(db, document_id, answer):
     previous = load(db, document_id, answer.signature)
-    values = [item.model_dump() for item in answer.answers]
+    # Newly displayed follow-up questions contain no new facts until answered.
+    # Saving them empty must not invalidate an already confirmed calculation.
+    values = [{"question": item.question.strip(), "answer": item.answer.strip()}
+              for item in answer.answers if item.answer.strip()]
     if previous and previous["answers"] == values and previous["context"] == answer.context:
         return previous
     db.execute("""INSERT INTO scenario_clarifications (document_id, scenario_key, revision, answers, context)

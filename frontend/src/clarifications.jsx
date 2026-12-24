@@ -46,7 +46,9 @@ export function Clarifications({ api, documentId, finding, saved, onInputs, onCh
     {proposal && <div className="clarification-proposal"><p>{proposal.summary}</p>
       <details><summary>Откуда взяты предложенные числа</summary>{Object.entries(proposal.values).map(([name, value]) => <div key={name}><strong>{labels[name]}: {value.value ?? 'не указано'}</strong>
         <p>{value.basis}</p>{value.evidence && <blockquote>{value.evidence}</blockquote>}</div>)}</details>
-      {proposal.missing_information.length > 0 && <p className="note">Не все данные получены. Дополните ответы выше или заполните недостающие числа вручную. Нулевые расходы и время после автоматизации требуют явного подтверждения.</p>}
+      {proposal.missing_information.length > 0 && <p className="note">{Object.values(proposal.values).some((value) => value.value == null)
+        ? 'Не все числа для расчёта получены. Дополните ответы выше или заполните недостающие значения вручную. Нулевые расходы и время после автоматизации требуют явного подтверждения.'
+        : 'Числа для предварительного расчёта заполнены, но есть дополнительные уточнения к сценарию. Проверьте вопросы и значения. Для окупаемости нужна отдельная оценка внедрения специалистом.'}</p>}
     </div>}
   </details>;
 }
