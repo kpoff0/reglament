@@ -64,9 +64,16 @@ test('загрузка регламента, расчёт и ТЗ сохраня
     await brief.getByRole('textbox', { name: /Дополнения к ТЗ/ }).fill(notes);
     await brief.getByRole('button', { name: 'Сформировать ТЗ', exact: true }).click();
     await expect(brief.getByText('Черновик для Claude Code', { exact: true })).toBeVisible();
+    const technology = brief.getByRole('region', { name: 'Выбор технологии реализации' });
+    await expect(technology.getByText('n8n', { exact: true })).toBeVisible();
+    await expect(technology.getByText(/2\s600,00\s₽\/мес/)).toBeVisible();
+    await technology.getByText('Альтернативы и необходимые интеграции').click();
+    await expect(technology.getByText('Python', { exact: true })).toBeVisible();
+    await expect(technology.getByText('Источник писем с заявками', { exact: true })).toBeVisible();
     markdown = await brief.getByRole('textbox', { name: 'Текст технического задания' }).inputValue();
     expect(markdown).toContain(`# ТЗ: ${briefingTitle}`);
     expect(markdown).toContain(notes);
+    expect(markdown).toContain('## Выбор технологии реализации');
     expect(markdown).toMatch(/"net": 10000(?:\.0+)?[\s,]/);
     await expect(brief.getByRole('button', { name: 'Скачать .md' })).toBeEnabled();
     await screenshot(page, '05-specification');

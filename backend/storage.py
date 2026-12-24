@@ -59,6 +59,9 @@ def initialize():
         """)
         db.execute("CREATE INDEX IF NOT EXISTS llm_usage_created_idx ON llm_usage (created_at)")
         db.execute("CREATE INDEX IF NOT EXISTS llm_usage_document_idx ON llm_usage (document_id) WHERE document_id IS NOT NULL")
+        db.execute("ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS error_code text")
+        db.execute("ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS provider_status integer")
+        db.execute("CREATE INDEX IF NOT EXISTS llm_usage_error_idx ON llm_usage (created_at DESC, id DESC) WHERE status = 'error'")
         db.execute("""
             CREATE TABLE IF NOT EXISTS ai_eval_runs (
                 id uuid PRIMARY KEY,

@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications, effects, priorities, evals, process_graph, portfolio, analysis_jobs
+from . import handoff, implementation, review_notifications, llm, llm_monitoring, feedback, clarifications, vision, specifications, effects, priorities, evals, process_graph, portfolio, analysis_jobs
 from .analysis import analyze
 from .process_diagrams import infer_actor
 from .economics import Estimate, calculate
@@ -40,6 +40,7 @@ async def lifespan(app):
 app = FastAPI(title="Reglatrix", lifespan=lifespan)
 app.include_router(review_notifications.router)
 app.include_router(llm.router)
+app.include_router(llm_monitoring.router)
 app.include_router(priorities.router)
 app.include_router(evals.router)
 app.include_router(portfolio.router)

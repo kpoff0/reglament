@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, LoaderCircle, RefreshCw, Save, Search } from 'lucide-react';
+import { LLMMonitoring, usd } from './llm-monitoring.jsx';
 
-const usd = (value) => value == null ? 'Нет данных' : new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(Number(value));
 const encode = (choice) => choice ? JSON.stringify({ account_id: choice.account_id, model: choice.model }) : '';
 
 export function LLMSettings({ api, onSaved }) {
@@ -13,6 +13,7 @@ export function LLMSettings({ api, onSaved }) {
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
   const [targetTask, setTargetTask] = useState('analysis');
+  const [monitorRevision, setMonitorRevision] = useState(0);
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -21,6 +22,7 @@ export function LLMSettings({ api, onSaved }) {
     return () => { active = false; };
   }, []);
   async function reload() {
+    setMonitorRevision((value) => value + 1);
     setBusy(true); setError(''); setNotice('');
     try { const value = await api('/llm/settings'); setData(value); setChoices(value.selections); }
     catch (issue) { setError(issue.message); }
@@ -111,5 +113,6 @@ export function LLMSettings({ api, onSaved }) {
           </tr>)}</tbody></table></div> : <p className="note">Запросов ещё нет. Здесь появятся расходы после анализа или построения схем с помощью ИИ.</p>}
       </section>
     </>}
+    <LLMMonitoring api={api} revision={monitorRevision} tasks={data?.usage_tasks} />
   </>;
 }

@@ -1,6 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, FileText, LoaderCircle } from 'lucide-react';
 
+const complexity = { low: 'Низкая', medium: 'Средняя', high: 'Высокая', unknown: 'Требует уточнения' };
+const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 });
+
+function TechnologyChoice({ brief, monthlyCost }) {
+  const choice = brief.technology_choice;
+  return <section className="specification-technology" aria-labelledby="technology-choice-heading">
+    <h3 id="technology-choice-heading">Выбор технологии реализации</h3>
+    <p><strong>{choice.tool}</strong> · {choice.rationale}</p>
+    <p><strong>Сложность разработки: {complexity[choice.complexity]}</strong> · {choice.complexity_reason}</p>
+    <p><strong>Поддержка:</strong> {choice.support_notes}</p>
+    {choice.support_effort && <p>Оценка модели: {choice.support_effort.hours_low}–{choice.support_effort.hours_high} ч/мес.</p>}
+    <p>{monthlyCost == null ? 'Для оценки расходов нужен подтверждённый расчёт с затратами на поддержку.'
+      : `Ориентир на поддержку: ${rubles.format(Number(monthlyCost))}/мес из подтверждённого расчёта.`}</p>
+    <details><summary>Альтернативы и необходимые интеграции</summary>
+      <ul>{choice.alternatives.map((item) => <li key={item.tool}>
+        <strong>{item.tool}</strong><br />Преимущества: {item.advantages}<br />Недостатки: {item.disadvantages}
+      </li>)}</ul>
+      {brief.integrations.length > 0 && <ul>{brief.integrations.map((item, index) => <li key={index}>
+        <strong>{item.system}</strong> · {item.purpose}<br />{item.api_status === 'unknown' ? 'API и доступ требуют проверки. ' : 'API указан в источнике. '}
+        {item.contract_to_verify}
+      </li>)}</ul>}
+    </details>
+  </section>;
+}
+
 export function Specification({ Dialog, api, documentId, finding, onClose }) {
   const [artifact, setArtifact] = useState(null);
   const [target, setTarget] = useState('codex');
@@ -96,6 +121,7 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
             <div className="specification-export"><button className="button secondary" onClick={() => exportBrief('copy')} disabled={!canExport}><Copy size={15} /> Скопировать ТЗ</button>
               <button className="button secondary" onClick={() => exportBrief('download')} disabled={!canExport}><Download size={15} /> Скачать .md</button></div>
           </div>
+          {artifact.brief?.technology_choice && <TechnologyChoice brief={artifact.brief} monthlyCost={artifact.support_monthly_cost} />}
           <label className="sr-only" htmlFor="specification-markdown">Текст технического задания</label>
           <textarea id="specification-markdown" className="specification-markdown" readOnly value={artifact.markdown} spellCheck={false} />
           {history.length > 1 && <details className="specification-history"><summary>История версий · {history.length}</summary>

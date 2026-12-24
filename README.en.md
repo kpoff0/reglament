@@ -9,9 +9,9 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 - Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read embedded screenshots and scanned pages.
 - Review automation suggestions and their source passages, edit AS-IS and TO-BE diagrams, and export diagrams as BPMN.
 - Answer questions about the workflow, confirm inputs, calculate monthly savings, and compare candidates by benefit, complexity, risk, and payback.
-- Draft a Markdown implementation brief for Codex or Claude Code. Review the data contracts, acceptance criteria, and open questions before handing the brief to your agent.
+- Draft a Markdown implementation brief for Codex or Claude Code. Review the technology recommendation, alternatives, development complexity, support estimate, and integration contracts.
 - Record actual results after implementation and compare them with the saved forecast.
-- Compare LLMs on labeled synthetic procedures and review usage and costs by task.
+- Compare LLMs on labeled synthetic procedures. Review request failures and cost charts, and set an in-app alert for a rolling 24-hour spending threshold.
 
 ## Get started
 
@@ -33,7 +33,7 @@ Open the app and select a model under **ИИ и расходы**. In the **В р
 
 ## Tests and scope
 
-GitHub Actions runs 109 Python tests, three Node.js tests, a frontend build, and dependency audits. The Playwright workflow uploads a procedure in Chromium, calculates savings, creates a brief, and checks that the result survives an API restart. It uses a dedicated PostgreSQL database and a local model stub. [CI runs](https://github.com/kpoff0/reglatrix/actions) · [Local test setup](docs/setup.md#сквозной-тест-playwright)
+GitHub Actions runs Python and Node.js tests, a frontend build, and dependency audits. Playwright covers the procedure-to-brief workflow, API restart persistence, and LLM failures, charts, and spending alerts. The browser tests use dedicated PostgreSQL schemas and local model stubs. [CI runs](https://github.com/kpoff0/reglatrix/actions) · [Local test setup](docs/setup.md#сквозной-тест-playwright)
 
 The app is designed for one trusted local user. Review AI suggestions and estimates before using them to make decisions. With OpenRouter configured, data required for each task is sent to the provider.
 

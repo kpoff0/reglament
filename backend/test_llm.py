@@ -82,13 +82,23 @@ class LLMTests(TestCase):
 
     def test_invalid_or_truncated_answer_still_records_billed_usage(self):
         usage = {"cost": 0.02}
-        for content, finish in [("invalid JSON", "stop"), ('{"steps": []}', "length")]:
+        for content, finish, code in [("invalid JSON", "stop", "invalid_format"), ('{"steps": []}', "length", "truncated")]:
             with self.subTest(finish=finish), patch.dict(os.environ, {"TEST_LLM_KEY": "secret"}), \
                     patch("backend.llm.accounts", return_value=[self.account()]), \
                     self.complete(content, usage, finish), patch("backend.llm.record_usage") as record:
                 with self.assertRaises(llm.LLMError):
                     llm.complete("analysis", {"account_id": "main", "model": "model-a"}, ModelProcess, [])
                 self.assertEqual(record.call_args.args[3:5], (usage, "error"))
+                self.assertEqual(record.call_args.kwargs, {"error_code": code, "provider_status": None})
+
+    def test_provider_http_failure_records_status_without_retaining_the_body(self):
+        response = self.response({"error": "private provider details"}, 429)
+        with patch.dict(os.environ, {"TEST_LLM_KEY": "secret"}), patch("backend.llm.accounts", return_value=[self.account()]), \
+                patch("backend.llm.httpx.post", return_value=response), patch("backend.llm.record_usage") as record:
+            with self.assertRaises(llm.LLMError):
+                llm.complete("analysis", {"account_id": "main", "model": "test"}, ModelProcess, [])
+        self.assertEqual(record.call_args.kwargs, {"error_code": "http_error", "provider_status": 429})
+        self.assertNotIn("private provider details", str(record.call_args))
 
     def test_missing_cost_is_unknown_but_zero_cost_is_known(self):
         self.assertIsNone(llm.number(None))

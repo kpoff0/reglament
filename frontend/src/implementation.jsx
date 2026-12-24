@@ -67,7 +67,7 @@ export function SpecialistPage({ api }) {
   </main>;
 }
 
-export function ReviewInbox({ api, enabled, onUpdate, onOpen }) {
+export function ReviewInbox({ api, enabled, onUpdate, onOpen, onOpenBudget }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState({ items: [], push_public_key: null });
   const [notice, setNotice] = useState('');
@@ -128,19 +128,27 @@ export function ReviewInbox({ api, enabled, onUpdate, onOpen }) {
   }
 
   const unread = data.items.filter(item => !item.read_at).length;
+  const budgetAlert = data.llm_budget_alert;
+  const badge = unread + Number(Boolean(budgetAlert));
+  const inboxLabel = ['Уведомления', unread ? 'непрочитанных: ' + unread : '',
+    budgetAlert ? 'превышен лимит расходов ИИ' : ''].filter(Boolean).join(', ');
   const canPush = data.push_public_key && window.isSecureContext && 'Notification' in window
     && 'serviceWorker' in navigator && 'PushManager' in window;
   return <div className="review-inbox">
-    <button className="inbox-button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={unread ? 'Уведомления, непрочитанных: ' + unread : 'Уведомления'}>
-      <Bell size={17} /><span className="inbox-label">Уведомления</span>{unread > 0 && <span className="counter">{unread}</span>}
+    <button className="inbox-button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={inboxLabel}>
+      <Bell size={17} /><span className="inbox-label">Уведомления</span>{badge > 0 && <span className="counter">{badge}</span>}
     </button>
-    {open && <section className="surface review-inbox-panel" aria-label="Уведомления об оценке">
+    <span className="sr-only" role="status">{budgetAlert ? 'Превышен лимит расходов ИИ за 24 часа.' : ''}</span>
+    {open && <section className="surface review-inbox-panel" aria-label="Уведомления приложения">
       <div className="review-inbox-head">
         {canPush && <button className="text-button" onClick={subscribe} disabled={subscribing}>Включить пуши</button>}
         {unread > 0 && <button className="text-button" onClick={markRead}>Отметить прочитанными</button>}
       </div>
       {notice && <p className="small" role="status">{notice}</p>}
-      {!data.items.length && <p className="small muted">Новых оценок пока нет.</p>}
+      {budgetAlert && <button className="review-inbox-item llm-budget-alert" onClick={() => { setOpen(false); onOpenBudget(); }}>
+        <strong>Превышен лимит расходов ИИ за 24 часа</strong><span>Открыть мониторинг расходов</span>
+      </button>}
+      {!budgetAlert && !data.items.length && <p className="small muted">Новых оценок пока нет.</p>}
       {data.items.map(item => <button className={'review-inbox-item ' + (!item.read_at ? 'unread' : '')} key={item.handoff_id}
         onClick={() => { setOpen(false); onOpen(item.document_id); }}>
         <strong>{item.title}</strong><span>Оценка готова · {money.format(item.amount)}</span>

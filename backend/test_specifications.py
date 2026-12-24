@@ -13,6 +13,10 @@ def sample_brief():
         title="Перенос заявок", goal="Устранить повторный ввод, сохранив контроль исключений.",
         in_scope=["Перенос номера, артикула и количества."], out_of_scope=["Физический осмотр."],
         requirements=[{"description": "Одна заявка не создаётся повторно.", "acceptance": "Повторная обработка письма не создаёт дубликат."}],
+        technology_choice={"tool": "n8n", "rationale": "Простой перенос между двумя источниками подходит для workflow.",
+                           "complexity": "medium", "complexity_reason": "Нужна обработка исключений и повторов.",
+                           "support_effort": {"hours_low": "1.5", "hours_high": 3}, "support_notes": "Проверять сбои и обновлять доступы.",
+                           "alternatives": [{"tool": "Python", "advantages": "Гибкость проверок.", "disadvantages": "Нужно поддерживать сервис."}]},
         suggested_stack=[{"component": "Сервис", "recommendation": "Существующий Python-проект", "reason": "Использовать текущий стек после изучения репозитория."}],
         integrations=[{"system": "Учётная система", "purpose": "Создание заявки", "contract_to_verify": "Уточнить документацию, права и тестовый доступ.", "api_status": "unknown", "evidence": ""}],
         data_flow=[{"stage": "intake", "description": "Получить письмо и разобрать поля."},
@@ -38,6 +42,30 @@ class SpecificationTests(TestCase):
         self.assertEqual(context["confirmed_estimate"]["net"], 18000)
         self.assertEqual(context["scenario"]["id"], 1)
         self.assertEqual(context["warnings"], [])
+
+    def test_technology_section_uses_the_confirmed_support_cost_including_zero(self):
+        context = sample_context()
+        context["confirmed_estimate"]["inputs"]["monthly_cost"] = "0"
+        brief = sample_brief()
+        brief.technology_choice.tool = "Python и CLIP"
+        request = specs.GenerateRequest(signature="a" * 64)
+        with patch("backend.specifications.llm.complete", side_effect=[brief, specs.QualityReview(issues=[])]):
+            artifact = specs.generate(context, request, {"model": "test"}, 1)
+        self.assertEqual(artifact["support_monthly_cost"], "0")
+        self.assertIn("Python и CLIP", artifact["markdown"])
+        self.assertIn("0 ₽/мес из подтверждённого расчёта", artifact["markdown"])
+        self.assertIn("1.5–3 ч/мес", artifact["markdown"])
+
+    def test_technology_repair_can_resend_decimal_effort_without_inventing_a_price(self):
+        duplicate, fixed = sample_brief(), sample_brief()
+        duplicate.technology_choice.alternatives[0].tool = duplicate.technology_choice.tool
+        request = specs.GenerateRequest(signature="a" * 64)
+        clear_review = specs.QualityReview(issues=[])
+        with patch("backend.specifications.llm.complete", side_effect=[duplicate, clear_review, fixed, clear_review]):
+            artifact = specs.generate(sample_context(), request, {"model": "test"}, 1)
+        self.assertEqual(artifact["quality_review"]["repairs"], 1)
+        self.assertIsNone(artifact["support_monthly_cost"])
+        self.assertIn("Денежный ориентир по поддержке требует подтверждённого расчёта", artifact["markdown"])
 
     def test_outdated_economics_are_not_passed_to_model(self):
         finding = {"id": 1, "title": "Операция", "excerpt": "Ручной ввод"}

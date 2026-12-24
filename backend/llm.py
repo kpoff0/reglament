@@ -117,10 +117,12 @@ def reserve_eval_call(scope, config, task, document_id):
         return row["id"]
 
 
-def finish_eval_call(receipt, key, answer, usage, status, elapsed):
+def finish_eval_call(receipt, key, answer, usage, status, elapsed, *, error_code=None, provider_status=None):
     with connect() as db:
-        db.execute("""UPDATE llm_usage SET prompt_tokens=%s, completion_tokens=%s, cost=%s, status=%s, duration_ms=%s WHERE id=%s""",
-                   (usage.get("prompt_tokens"), usage.get("completion_tokens"), number(usage.get("cost")), status, elapsed, receipt))
+        db.execute("""UPDATE llm_usage SET prompt_tokens=%s, completion_tokens=%s, cost=%s, status=%s, duration_ms=%s,
+                          error_code=%s, provider_status=%s WHERE id=%s""",
+                   (usage.get("prompt_tokens"), usage.get("completion_tokens"), number(usage.get("cost")),
+                    status, elapsed, error_code, provider_status, receipt))
         if answer is not None:
             db.execute("""INSERT INTO ai_eval_model_outputs (run_id, model_index, case_id, task, step, input_digest, answer)
                           VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", (*key, Jsonb(answer.model_dump(mode="json"))))
@@ -340,18 +342,19 @@ def save_settings(choices: TaskChoices):
     return {"selections": value}
 
 
-def record_usage(config, task, document_id, usage, status, elapsed):
+def record_usage(config, task, document_id, usage, status, elapsed, **diagnostic):
     # Do not store API keys, prompts, source documents or model answers in the ledger.
     with connect() as db:
-        insert_usage(db, config, task, document_id, usage, status, elapsed)
+        insert_usage(db, config, task, document_id, usage, status, elapsed, **diagnostic)
 
 
-def insert_usage(db, config, task, document_id, usage, status, elapsed):
+def insert_usage(db, config, task, document_id, usage, status, elapsed, *, error_code=None, provider_status=None):
     db.execute("""INSERT INTO llm_usage
-            (account_id, model, task, document_id, prompt_tokens, completion_tokens, cost, status, duration_ms)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (account_id, model, task, document_id, prompt_tokens, completion_tokens, cost, status, duration_ms, error_code, provider_status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (config["account_id"], config["model"], task, document_id,
-             usage.get("prompt_tokens"), usage.get("completion_tokens"), number(usage.get("cost")), status, elapsed))
+             usage.get("prompt_tokens"), usage.get("completion_tokens"), number(usage.get("cost")), status, elapsed,
+             error_code, provider_status))
 
 
 def complete(task, config, schema, messages, document_id=None):
@@ -383,6 +386,7 @@ def _complete(task, config, schema, messages, document_id, usage_db=None):
         meter.check()
     started, usage, status = monotonic(), {}, "error"
     attempted, receipt, answer = False, None, None
+    error_code, provider_status = None, None
 
     def send(url, **options):
         nonlocal attempted, receipt
@@ -428,8 +432,11 @@ def _complete(task, config, schema, messages, document_id, usage_db=None):
             }, timeout=120)
             response.raise_for_status()
             data = response.json()
-            usage = data.get("usage") or {}
+            reported_usage = data.get("usage")
+            if isinstance(reported_usage, dict):
+                usage = reported_usage
             if data["choices"][0].get("finish_reason") == "length":
+                error_code = "truncated"
                 raise LLMError("Ответ модели обрезан по лимиту токенов.")
             content = data["choices"][0]["message"]["content"].strip()
             if content.startswith("```"):
@@ -439,19 +446,33 @@ def _complete(task, config, schema, messages, document_id, usage_db=None):
         answer = result
         return result
     except ValidationError as error:
+        error_code = "invalid_format"
         failures = error.errors(include_input=False, include_context=False, include_url=False)[:3]
         fields = "; ".join((".".join(map(str, item['loc'])) or "JSON") + ": " + item['type'] for item in failures)
         raise ResponseFormatError("Ответ модели не соответствует формату: " + fields) from None
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, IndexError, AttributeError):
+    except httpx.HTTPStatusError as error:
+        error_code, provider_status = "http_error", error.response.status_code
+        raise LLMError("Модель недоступна или вернула неподходящий ответ. Проверьте ключ, баланс и выбор модели.") from None
+    except httpx.TimeoutException:
+        error_code = "timeout"
+        raise LLMError("Провайдер модели не ответил вовремя.") from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        error_code = "connection"
+        raise LLMError("Не удалось связаться с провайдером модели.") from None
+    except LLMError:
+        raise
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        error_code = "invalid_response"
         raise LLMError("Модель недоступна или вернула неподходящий ответ. Проверьте ключ, баланс и выбор модели.") from None
     finally:
         if attempted:
             for meter in meters:
                 meter.record(number(usage.get("cost")))
             elapsed = int((monotonic() - started) * 1000)
+            diagnostic = {"error_code": error_code, "provider_status": provider_status}
             if receipt is not None:
-                finish_eval_call(receipt, key, answer, usage, status, elapsed)
+                finish_eval_call(receipt, key, answer, usage, status, elapsed, **diagnostic)
             elif usage_db is None:
-                record_usage(config, task, document_id, usage, status, elapsed)
+                record_usage(config, task, document_id, usage, status, elapsed, **diagnostic)
             else:
-                insert_usage(usage_db, config, task, document_id, usage, status, elapsed)
+                insert_usage(usage_db, config, task, document_id, usage, status, elapsed, **diagnostic)

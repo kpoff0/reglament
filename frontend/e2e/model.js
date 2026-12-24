@@ -38,6 +38,12 @@ const completions = {
     out_of_scope: ['Изменение работы отдела, который отправляет заявки.'],
     requirements: [{ description: 'Проверять номер заявки и код материала до записи.',
       acceptance: 'Заявка без обязательного поля остаётся на ручной проверке.' }],
+    technology_choice: {
+      tool: 'n8n', rationale: 'Поля заявки и ветку ручной проверки можно описать одним workflow.',
+      complexity: 'medium', complexity_reason: 'Нужны входной адаптер и контроль дублей.',
+      support_effort: { hours_low: 1, hours_high: 3 }, support_notes: 'Следить за сбоями и актуальностью доступа.',
+      alternatives: [{ tool: 'Python', advantages: 'Гибкая обработка исключений.', disadvantages: 'Самостоятельное сопровождение сервиса.' }],
+    },
     suggested_stack: [],
     integrations: [{ system: 'Источник писем с заявками', purpose: 'Передача исходного письма обработчику.',
       contract_to_verify: 'Согласовать способ передачи, формат и идентификатор письма.', api_status: 'unknown', evidence: '' }],
@@ -54,24 +60,49 @@ const completions = {
 
 export async function startModel() {
   const calls = [];
+  let nextFailure = 0;
+  function json(response, value, status = 200) {
+    response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+  }
   const server = createServer(async (request, response) => {
     try {
-      if (request.method !== 'POST' || request.url !== '/api/chat') {
+      if (request.method === 'GET') {
+        const catalog = {
+          '/models/user': [{ id: 'reglatrix-e2e', name: 'Тестовая модель' }],
+          '/key': { usage: 0.015, limit_remaining: 5 },
+          '/credits': { total_credits: 5, total_usage: 0.015 },
+        };
+        if (Object.hasOwn(catalog, request.url)) return json(response, { data: catalog[request.url] });
+      }
+      const router = request.url === '/chat/completions';
+      if (request.method !== 'POST' || (!router && request.url !== '/api/chat')) {
         response.writeHead(404).end();
         return;
       }
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const { format, model } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const format = router ? JSON.parse(body.messages[0].content.split('Верни только JSON по схеме: ')[1]) : body.format;
+      const model = body.model;
       if (model !== 'reglatrix-e2e' || !Object.hasOwn(completions, format?.title)) {
         response.writeHead(422).end('Unexpected test model request');
         return;
       }
       calls.push(format.title);
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        message: { role: 'assistant', content: JSON.stringify(completions[format.title]) },
+      if (nextFailure) {
+        const status = nextFailure;
+        nextFailure = 0;
+        return json(response, { error: { message: 'synthetic-private-provider-response' } }, status);
+      }
+      const content = JSON.stringify(completions[format.title]);
+      if (router) return json(response, {
+        choices: [{ message: { content }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 100, completion_tokens: 80, cost: 0.015 },
+      });
+      json(response, {
+        message: { role: 'assistant', content },
         prompt_eval_count: 100, eval_count: 80, done: true,
-      }));
+      });
     } catch {
       response.writeHead(400).end('Invalid test model request');
     }
@@ -80,6 +111,7 @@ export async function startModel() {
   await once(server, 'listening');
   return {
     url: `http://127.0.0.1:${server.address().port}`, calls,
+    failNext(status) { nextFailure = status; },
     async stop() { server.close(); await once(server, 'close'); },
   };
 }

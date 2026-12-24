@@ -454,7 +454,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
 function App() {
   const [view, setView] = useState(() => {
     const requestedView = new URLSearchParams(window.location.search).get('view');
-    return ['effects', 'priorities', 'sources', 'evals', 'portfolio'].includes(requestedView) ? requestedView : 'library';
+    return ['effects', 'priorities', 'sources', 'evals', 'portfolio', 'llm'].includes(requestedView) ? requestedView : 'library';
   });
   const [documents, setDocuments] = useState([]);
   const [document, setDocument] = useState(null);
@@ -508,7 +508,7 @@ function App() {
     navigation.current += 1;
     const url = new URL(window.location.href);
     url.searchParams.delete('document');
-    if (['effects', 'priorities', 'sources', 'evals', 'portfolio'].includes(next)) url.searchParams.set('view', next);
+    if (['effects', 'priorities', 'sources', 'evals', 'portfolio', 'llm'].includes(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);
     setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
@@ -571,7 +571,7 @@ function App() {
       <nav ref={navElement} aria-label="Рабочее пространство">{nav.map(([key, label]) => <button key={key} className="nav-item" onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}>{label}</button>)}</nav>
       <div className="topbar-actions">
         <ThemeSwitch />
-        <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={reviewsChanged} onOpen={open} />
+        <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={reviewsChanged} onOpen={open} onOpenBudget={() => go('llm')} />
       </div>
     </header>
     <div className="workspace">

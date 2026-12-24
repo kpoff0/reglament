@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from .llm_monitoring import active_budget_alert
 from .storage import connect
 
 
@@ -57,8 +58,9 @@ def inbox(x_reglament_inbox: UUID = Header()):
             WHERE r.inbox_id = %s AND r.submitted_at IS NOT NULL
             ORDER BY r.submitted_at DESC LIMIT 25
         """, (x_reglament_inbox,)).fetchall()
+        budget_alert = active_budget_alert(db)
     config = push_config()
-    return {"items": items, "push_public_key": config[0] if config else None}
+    return {"items": items, "push_public_key": config[0] if config else None, "llm_budget_alert": budget_alert}
 
 
 @router.put("/read")

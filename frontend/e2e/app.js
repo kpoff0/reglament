@@ -23,7 +23,9 @@ function testDatabase() {
 }
 
 async function startBackend(env) {
-  const child = spawn(python, ['-m', 'uvicorn', 'backend.main:app', '--host', '127.0.0.1', '--port', '0', '--no-use-colors'], {
+  const command = env.REGLATRIX_E2E_OPENROUTER_URL ? ['-m', 'frontend.e2e.router_stub']
+    : ['-m', 'uvicorn', 'backend.main:app', '--host', '127.0.0.1', '--port', '0', '--no-use-colors'];
+  const child = spawn(python, command, {
     cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
   });
   let log = '';
@@ -53,7 +55,8 @@ async function startBackend(env) {
 }
 
 export const test = base.extend({
-  app: async ({}, use) => {
+  fakeOpenRouter: [false, { option: true }],
+  app: async ({ fakeOpenRouter }, use) => {
     const database = testDatabase();
     const schema = `e2e_${randomUUID().replaceAll('-', '')}`;
     const dbEnv = { ...process.env, REGLATRIX_E2E_DATABASE_URL: database.href, REGLATRIX_E2E_SCHEMA: schema };
@@ -65,14 +68,17 @@ export const test = base.extend({
       model = await startModel();
       const env = {
         ...process.env, DATABASE_URL: database.href, PYTHON_DOTENV_DISABLED: '1',
-        OLLAMA_URL: model.url, OLLAMA_MODEL: 'reglatrix-e2e', NO_PROXY: '127.0.0.1,localhost',
-        OPENROUTER_ACCOUNTS: '[]', OPENROUTER_API_KEY: '', LANGSMITH_TRACING: 'false', LANGCHAIN_TRACING_V2: 'false',
+        OLLAMA_URL: fakeOpenRouter ? '' : model.url, OLLAMA_MODEL: 'reglatrix-e2e', NO_PROXY: '127.0.0.1,localhost',
+        REGLATRIX_E2E_OPENROUTER_URL: fakeOpenRouter ? model.url : '',
+        OPENROUTER_ACCOUNTS: '[]', OPENROUTER_API_KEY: fakeOpenRouter ? 'test-placeholder' : '', OPENROUTER_CREDITS_KEY: '',
+        LANGSMITH_TRACING: 'false', LANGCHAIN_TRACING_V2: 'false',
         LLM_DOCUMENT_BUDGET_USD: '', LLM_OPERATION_BUDGET_USD: '',
       };
       backend = await startBackend(env);
       await use({
         get url() { return backend.url; },
         calls: model.calls,
+        failNext: model.failNext,
         async restart() {
           await backend.stop();
           backend = await startBackend(env);

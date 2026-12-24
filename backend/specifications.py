@@ -1,12 +1,13 @@
 """Scenario-scoped, versioned implementation briefs; no code execution or agent dispatch."""
 from datetime import datetime, timezone
+from decimal import Decimal
 from hashlib import sha256
 import json
 import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import llm, vision
 
@@ -47,6 +48,33 @@ class Technology(BaseModel):
     reason: Short
 
 
+class TechnologyAlternative(BaseModel):
+    tool: Short
+    advantages: Short
+    disadvantages: Short
+
+
+class SupportEffort(BaseModel):
+    hours_low: Decimal = Field(ge=0, le=744, decimal_places=2)
+    hours_high: Decimal = Field(gt=0, le=744, decimal_places=2)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.hours_high < self.hours_low:
+            raise ValueError("Верхняя граница трудозатрат меньше нижней.")
+        return self
+
+
+class TechnologyChoice(BaseModel):
+    tool: Short
+    rationale: Text
+    complexity: Literal["low", "medium", "high", "unknown"]
+    complexity_reason: Short
+    support_effort: SupportEffort | None
+    support_notes: Text
+    alternatives: list[TechnologyAlternative] = Field(min_length=1, max_length=3)
+
+
 class Integration(BaseModel):
     system: Short
     purpose: Short
@@ -61,6 +89,7 @@ class Brief(BaseModel):
     in_scope: list[Short] = Field(min_length=1, max_length=8)
     out_of_scope: list[Short] = Field(min_length=1, max_length=8)
     requirements: list[Requirement] = Field(min_length=1, max_length=10)
+    technology_choice: TechnologyChoice
     suggested_stack: list[Technology] = Field(max_length=6)
     integrations: list[Integration] = Field(max_length=6)
     data_flow: list[FlowStep] = Field(min_length=4, max_length=12)
@@ -171,6 +200,14 @@ def generation_messages(context, request):
             "Дай цель, границы, 4–8 конкретных требований с проверяемыми критериями приёмки, поток данных, "
             "этапы реализации, позитивные/негативные тесты, идемпотентность, обработку сбоев, права доступа и журналирование. "
             "Опирайся на ответы и выбранный сценарий; не выдумывай объемы, сроки, бюджет, системы или API-методы. "
+            "В technology_choice рекомендуй один инструмент или связку под конкретные входы, требования, ограничения и имеющийся стек. "
+            "Сравни с 1–3 реальными альтернативами для той же задачи, укажи преимущество и недостаток каждой и объясни выбор. "
+            "Например, для простого переноса из Telegram в Google Sheets разумно сравнить n8n с небольшим сервисом, "
+            "а для классификации фотографий — Python с CLIP с другими моделями или управляемыми сервисами. Примеры не задают выбор. "
+            "Сложность разработки: low для настройки, medium для заметной интеграции, high для сложной разработки или нескольких зависимостей, "
+            "unknown если данных недостаточно. Дай причину. Для поддержки оцени диапазон часов в месяц только при достаточном контексте, иначе support_effort=null. "
+            "В support_notes опиши задачи поддержки и допущения по инфраструктуре. Денежные суммы и тарифы в technology_choice не указывай: "
+            "приложение отдельно возьмёт ежемесячный бюджет из актуального подтверждённого расчёта. "
             "suggested_stack — рекомендации, не подтвержденный стек; сначала используй существующий стек, если он задан. "
             "В integrations укажи назначение и contract_to_verify — что нужно проверить по API, а не выдуманный endpoint. "
             "system — нейтральное имя системы, без домыслов о публичном/существующем API. api_status=confirmed допустим "
@@ -223,6 +260,9 @@ def canonical(text):
 
 def check_structure(brief, context, request):
     issues = []
+    tools = [canonical(item.tool) for item in brief.technology_choice.alternatives]
+    if len(set(tools)) != len(tools) or canonical(brief.technology_choice.tool) in tools:
+        issues.append("В выборе технологии укажи отличающиеся друг от друга альтернативы, не повторяй основной инструмент.")
     for requirement in brief.requirements:
         if PERCENTAGE.search(requirement.description + " " + requirement.acceptance):
             issues.append("Числовой норматив в требовании/приёмке: убери его из текста; допустимый согласованный норматив вынеси в acceptance_metrics.")
@@ -288,6 +328,8 @@ def review(brief, context, request, config, document_id):
             "API; формулировка 'проверить/выбрать адаптер, реализовать по согласованному контракту' допустима. Нарушение — unconfirmed_api. "
             "Неизвестный api_status, contract_to_verify, риски и вопросы — не безусловное утверждение о наличии API. "
             "Требование реализовать адаптер после согласования контракта допустимо; не отвергай ТЗ только потому, что реальный API ещё неизвестен. "
+            "В technology_choice проверь согласованность рекомендации и альтернатив с ограничениями владельца. Отмечай выдуманный тариф, "
+            "цену или игнорирование явного ограничения как contradiction, а безусловное заявление о доступности неизвестного API как unconfirmed_api. "
             "Проверь также остальные противоречия явным дополнениям владельца. Не переписывай ТЗ, перечисли только конкретные дефекты."
         )}, {"role": "user", "content": json.dumps({"context": context, "owner_notes": request.notes,
             "brief": brief.model_dump()}, ensure_ascii=False, default=str)},
@@ -306,9 +348,9 @@ def review(brief, context, request, config, document_id):
     allowed = {
         'unconfirmed_metric': {'requirements', 'tests', 'acceptance_metrics'},
         'input_scope': {'out_of_scope', 'assumptions', 'in_scope', 'requirements', 'data_flow', 'implementation_steps'},
-        'unconfirmed_api': {'goal', 'in_scope', 'requirements', 'implementation_steps', 'integrations', 'data_flow'},
+        'unconfirmed_api': {'goal', 'in_scope', 'requirements', 'implementation_steps', 'integrations', 'data_flow', 'technology_choice'},
         'unsafe_flow': {'requirements', 'data_flow', 'implementation_steps', 'tests', 'in_scope'},
-        'contradiction': {'goal', 'in_scope', 'out_of_scope', 'requirements', 'suggested_stack', 'integrations', 'data_flow', 'implementation_steps', 'tests', 'acceptance_metrics', 'assumptions'},
+        'contradiction': {'goal', 'in_scope', 'out_of_scope', 'requirements', 'suggested_stack', 'integrations', 'data_flow', 'implementation_steps', 'tests', 'acceptance_metrics', 'assumptions', 'technology_choice'},
     }
     verified = []
     for item in result.issues:
@@ -357,12 +399,13 @@ def generate(context, request, config, document_id):
                 "Если согласованный вход уже есть, назови его и проверь контракт передачи. Обработка «уже полученных данных» требует того же контракта."
             )
         result = llm.complete("specification", config, Brief, [*messages,
-            {"role": "user", "content": json.dumps({"draft_to_correct": result.model_dump(),
+            {"role": "user", "content": json.dumps({"draft_to_correct": result.model_dump(mode="json"),
              "defects_to_fix": issues, "instruction": instruction}, ensure_ascii=False)},
         ], document_id)
     artifact = {"target": request.target, "notes": request.notes, "model": config["model"],
-                "generated_at": datetime.now(timezone.utc).isoformat(), "brief": result.model_dump(),
+                "generated_at": datetime.now(timezone.utc).isoformat(), "brief": result.model_dump(mode="json"),
                 "quality_review": {"passed": True, "repairs": repairs},
+                "support_monthly_cost": ((context["confirmed_estimate"] or {}).get("inputs") or {}).get("monthly_cost"),
                 "warnings": context["warnings"]}
     artifact["markdown"] = render(artifact, context)
     return artifact
@@ -422,6 +465,22 @@ def render(artifact, context):
         lines.extend([f"- {metric['criterion']}: {metric['value']}", "", "Источник — дополнения владельца:", "", fenced(metric['owner_quote']), ""])
     if not brief["acceptance_metrics"]:
         lines.extend(["Числовые пороги не заданы владельцем. Приёмка — по ожидаемым результатам на согласованном наборе примеров; произвольные проценты и SLA не устанавливать.", ""])
+    choice = brief["technology_choice"]
+    levels = {"low": "низкая", "medium": "средняя", "high": "высокая", "unknown": "требует уточнения"}
+    monthly_cost = artifact.get("support_monthly_cost")
+    effort = choice["support_effort"]
+    section("Выбор технологии реализации", [
+        f"Рекомендация: {choice['tool']}. {choice['rationale']}",
+        f"Сложность разработки: {levels[choice['complexity']]}. {choice['complexity_reason']}",
+        f"Поддержка: {choice['support_notes']}",
+        *([f"Ориентир по трудозатратам поддержки: {effort['hours_low']}–{effort['hours_high']} ч/мес, оценка модели."] if effort else []),
+        f"Ориентир по расходам на поддержку: {monthly_cost} ₽/мес из подтверждённого расчёта." if monthly_cost is not None
+        else "Денежный ориентир по поддержке требует подтверждённого расчёта с ежемесячными расходами.",
+    ])
+    lines.extend(["### Альтернативы", ""])
+    for alternative in choice["alternatives"]:
+        lines.extend([f"- {alternative['tool']}. Преимущества: {alternative['advantages']} Недостатки: {alternative['disadvantages']}"])
+    lines.append("")
     section("Рекомендуемый стек — проверить перед реализацией", [
         f"{item['component']}: {item['recommendation']}. Обоснование: {item['reason']}" for item in brief["suggested_stack"]
     ] or ["Выбрать после изучения существующего проекта."])
