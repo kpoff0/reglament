@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 import re
+from secrets import token_hex
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -19,10 +20,63 @@ class ReviewAnswer(BaseModel):
 
 
 def scenario_key(finding):
+    return finding.get("stable_key") or legacy_scenario_key(finding)
+
+
+def legacy_scenario_key(finding):
     snapshot = [finding[key] for key in ("kind", "title", "excerpt", "proposal")]
     if finding.get("source_kind") == "image":
         snapshot.extend(["image", finding.get("visual_id", "")])
     return sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+
+
+def reconcile_scenarios(previous, incoming):
+    """Retain legacy keys and only match a rephrasing when its evidence is unambiguous."""
+    def evidence(item):
+        return item["kind"], item.get("source_kind", "text"), item.get("visual_id"), " ".join(item["excerpt"].split())
+
+    old_by_key = {scenario_key(item): item for item in previous}
+    fingerprints = {key: legacy_scenario_key(item) for key, item in old_by_key.items()}
+    candidates = {key: [item for item in incoming if evidence(item) == evidence(old)] for key, old in old_by_key.items()}
+    used = set()
+    for item in incoming:
+        fingerprint = legacy_scenario_key(item)
+        matches = [key for key, value in fingerprints.items() if value == fingerprint]
+        if len(matches) == 1 and matches[0] not in used:
+            item["stable_key"] = matches[0]
+            used.add(matches[0])
+    for item in incoming:
+        if item.get("stable_key"):
+            continue
+        matches = [key for key, group in candidates.items() if key not in used and len(group) == 1 and group[0] is item]
+        key = matches[0] if len(matches) == 1 else token_hex(32)
+        item["stable_key"] = key
+        used.add(key)
+
+
+def reconcile_report(db, document_id, previous, report):
+    """Preserve inactive scenarios and restore their calculations when evidence reappears."""
+    archived = {row["scenario_key"]: row for row in db.execute(
+        "SELECT scenario_key, snapshot, estimate FROM scenario_archive WHERE document_id = %s", (document_id,)).fetchall()}
+    active = {scenario_key(item): item for item in previous["report"]["findings"]}
+    history = [row["snapshot"] for key, row in archived.items() if key not in active]
+    reconcile_scenarios(history + list(active.values()), report["findings"])
+    current = {scenario_key(item): item for item in report["findings"]}
+    for key in active.keys() - current.keys():
+        snapshot = {name: value for name, value in active[key].items() if name != "signature"}
+        saved = previous["estimate"].get(str(snapshot["id"]))
+        db.execute("""INSERT INTO scenario_archive (document_id, scenario_key, snapshot, estimate) VALUES (%s,%s,%s,%s)
+                      ON CONFLICT (document_id, scenario_key) DO UPDATE SET snapshot=EXCLUDED.snapshot, estimate=EXCLUDED.estimate""",
+                   (document_id, key, Jsonb(snapshot), Jsonb(saved) if saved is not None else None))
+    retained = {}
+    for key, item in current.items():
+        saved = previous["estimate"].get(str(active[key]["id"])) if key in active else archived.get(key, {}).get("estimate")
+        if saved is not None:
+            retained[str(item["id"])] = saved
+    restored = list(current.keys() & archived.keys())
+    if restored:
+        db.execute("DELETE FROM scenario_archive WHERE document_id = %s AND scenario_key = ANY(%s)", (document_id, restored))
+    return retained
 
 
 def external_review_origin():

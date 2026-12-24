@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from .analysis import ModelFindings
 from .llm import LLMError
+from .implementation import scenario_key
 from .main import app
 from .test_analysis import CONFIG, finding
 
@@ -17,6 +18,7 @@ INVENTED = 'Диспетчер повторно оформляет платёж�
 class ReanalysisTests(TestCase):
     def setUp(self):
         self.saved = {'report': {'mode': 'pending', 'findings': []}, 'estimate': {}}
+        self.archive = {}
         self.db = MagicMock()
         self.db.execute.side_effect = self.execute
         connection = MagicMock()
@@ -40,6 +42,14 @@ class ReanalysisTests(TestCase):
             result.fetchone.return_value = {'content': QUOTE, 'visuals': []}
         elif query.startswith('UPDATE documents SET report'):
             self.saved = {'report': params[0].obj, 'estimate': params[1].obj}
+        elif query.startswith('SELECT scenario_key, snapshot, estimate FROM scenario_archive'):
+            result.fetchall.return_value = deepcopy(list(self.archive.values()))
+        elif query.startswith('INSERT INTO scenario_archive'):
+            _, key, snapshot, estimate = params
+            self.archive[key] = {'scenario_key': key, 'snapshot': snapshot.obj, 'estimate': estimate.obj if estimate else None}
+        elif query.startswith('DELETE FROM scenario_archive'):
+            for key in params[1]:
+                del self.archive[key]
         else:
             self.fail(f'Unexpected database operation: {query}')
         return result
@@ -80,3 +90,19 @@ class ReanalysisTests(TestCase):
         response = self.post(side_effect=LLMError('offline'))
         self.assertEqual(response.status_code, 502)
         self.assertEqual(self.saved, previous)
+
+    def test_returning_scenario_recovers_legacy_key_and_calculation(self):
+        original = {'id': 8, **finding(QUOTE).model_dump()}
+        saved_estimate = {'net': 1000, 'clarification_revision': 'original'}
+        self.saved = {'report': {'mode': 'llm', 'findings': [original]}, 'estimate': {'8': saved_estimate}}
+        absent = self.post(return_value=ModelFindings(findings=[]))
+        self.assertEqual(absent.status_code, 200, absent.text)
+        self.assertEqual(absent.json()['estimate'], {})
+        self.assertIn(scenario_key(original), self.archive)
+        changed = finding(QUOTE).model_copy(update={'title': 'Другая формулировка'})
+        returned = self.post(return_value=ModelFindings(findings=[changed]))
+        self.assertEqual(returned.status_code, 200, returned.text)
+        item = returned.json()['report']['findings'][0]
+        self.assertEqual(scenario_key(item), scenario_key(original))
+        self.assertEqual(returned.json()['estimate'][str(item['id'])], saved_estimate)
+        self.assertFalse(self.archive)

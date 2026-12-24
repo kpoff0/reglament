@@ -6,7 +6,8 @@ import {
   Search, Send, UploadCloud, X, Zap,
 } from 'lucide-react';
 import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
-import { ReglamentMark, Workflow } from './workflow.jsx';
+import { Workflow } from './workflow.jsx';
+import { BrandWordmark, initializeTheme, ThemeSwitch } from './branding.jsx';
 import { ProcessDiagrams } from './process-diagrams.jsx';
 import { LLMSettings } from './llm-settings.jsx';
 import { FindingFeedback } from './finding-feedback.jsx';
@@ -14,11 +15,15 @@ import { Clarifications } from './clarifications.jsx';
 import { Specification } from './specification.jsx';
 import { EffectTracking, EffectsPage } from './effects.jsx';
 import { Priorities } from './priorities.jsx';
+import { Evals } from './evals.jsx';
+import { Portfolio } from './portfolio.jsx';
 import { Sources, sourceNames as sources } from './sources.jsx';
 import './style.css';
+import './theme.css';
 
 const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
+const activeAnalysisJobs = ['queued', 'running', 'stopping'];
 
 async function api(path, options = {}) {
   const response = await fetch('/api' + path, { ...options, headers: { 'X-Reglament': '1', ...options.headers } });
@@ -327,18 +332,48 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
     return () => query.removeEventListener('change', watch);
   }, []);
   const [checking, setChecking] = useState(false);
+  const [job, setJob] = useState(null);
+  const [jobRefresh, setJobRefresh] = useState(0);
+  const seenActiveJob = useRef(null);
+  const refreshReport = useRef(refresh);
+  refreshReport.current = refresh;
   const [diagramBusy, setDiagramBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const [sending, setSending] = useState(null);
   const [specifying, setSpecifying] = useState(null);
   const [effectFor, setEffectFor] = useState(null);
   const finding = activeFindings.find((item) => item.id === selected);
-  async function reanalyze() {
+  const jobPath = `/documents/${id}/analysis-job`;
+  const analyzing = checking || activeAnalysisJobs.includes(job?.status);
+  useEffect(() => {
+    let active = true;
+    let timer;
+    async function poll() {
+      try {
+        const { job: current } = await api(jobPath);
+        if (!active) return;
+        setJob(current);
+        if (activeAnalysisJobs.includes(current?.status)) {
+          seenActiveJob.current = current.id;
+          timer = setTimeout(poll, 1200);
+        } else if (current?.status === 'complete' && seenActiveJob.current === current.id) {
+          seenActiveJob.current = null;
+          const updated = await api(`/documents/${id}`);
+          if (active) { refreshReport.current(updated); setSelected(null); }
+        }
+      } catch (failure) { if (active) setIssue(failure.message); }
+    }
+    poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [jobPath, id, jobRefresh]);
+
+  async function reanalyze(action = '') {
     setChecking(true); setIssue('');
     try {
-      const current = await api('/documents/' + id + '/reanalyze', { method: 'POST' });
-      refresh(current);
-      if (!current.reanalyze_notice) setSelected(null);
+      const { job: current } = await api(jobPath + (action ? `/${job.id}/${action}` : ''), { method: 'POST' });
+      setJob(current);
+      if (activeAnalysisJobs.includes(current?.status)) seenActiveJob.current = current.id;
+      setJobRefresh((value) => value + 1);
     }
     catch (error) { setIssue(error.message); }
     finally { setChecking(false); }
@@ -346,7 +381,14 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
   return <>
     <button className="back" onClick={backward}><ArrowLeft size={17} /> Назад к списку</button>
     <div className="page-title report-title"><div><h1>{name}</h1><p>{sources[source]} · {{ llm: 'Смысловой анализ LLM', pending: 'Ожидает проверки LLM', partial: 'Частичный анализ LLM', failed: 'Анализ LLM не завершён' }[report.mode] || 'Предыдущий анализ — требуется проверка LLM'}</p></div>
-      {model && <button className="button secondary" onClick={reanalyze} disabled={checking || diagramBusy}>{checking ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Проверить моделью</button>}</div>
+      {model && <button className="button secondary" onClick={() => reanalyze()} disabled={analyzing || diagramBusy}>{analyzing ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Проверить моделью</button>}</div>
+    {job && <div className="analysis-job-status surface" role="status">
+      <p>{job.message || ({ queued: 'Проверка в очереди', running: 'Модель проверяет регламент', stopping: 'Остановка после текущего запроса' }[job.status])}
+        {job.total != null && <span className="muted small"> · фрагментов {job.completed} из {job.total}</span>}</p>
+      {analyzing && <progress aria-label="Прогресс проверки" max={Number(job.total) || 1} value={job.total == null ? undefined : job.completed} />}
+      {activeAnalysisJobs.includes(job.status) && <button className="button secondary" disabled={checking || job.status === 'stopping'} onClick={() => reanalyze('stop')}>Остановить</button>}
+      {job.status === 'paused' && <button className="button secondary" disabled={checking || !model || diagramBusy} onClick={() => reanalyze('resume')}>Продолжить проверку</button>}
+    </div>}
     {issue && <p className="form-error" role="alert">{issue}</p>}
     {document.reanalyze_notice && !checking && !issue && <p className="note" role="status">{document.reanalyze_notice}</p>}
     {report.note && <p className="note">{report.note}</p>}
@@ -363,7 +405,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
       })}
     </details>}
     {report.uncertainties?.length > 0 && <details className="report-uncertainties"><summary>Что нужно уточнить в регламенте</summary><ul>{report.uncertainties.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
-    <ProcessDiagrams key={id} documentId={id} report={{ ...report, findings: activeFindings }} model={diagramModel} api={api} refresh={refresh} disabled={checking} onBusyChange={setDiagramBusy}
+    <ProcessDiagrams key={id} documentId={id} report={{ ...report, findings: activeFindings }} model={diagramModel} api={api} refresh={refresh} disabled={analyzing} onBusyChange={setDiagramBusy}
       onFinding={(findingId) => { setSelected(findingId); window.document.getElementById('finding-' + findingId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} />
     <div className="report-layout">
       <section className="findings"><div className="library-title findings-head"><h2>Сценарии автоматизации</h2><span className="counter">{activeFindings.length}</span></div>
@@ -412,7 +454,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
 function App() {
   const [view, setView] = useState(() => {
     const requestedView = new URLSearchParams(window.location.search).get('view');
-    return ['effects', 'priorities', 'sources'].includes(requestedView) ? requestedView : 'library';
+    return ['effects', 'priorities', 'sources', 'evals', 'portfolio'].includes(requestedView) ? requestedView : 'library';
   });
   const [documents, setDocuments] = useState([]);
   const [document, setDocument] = useState(null);
@@ -426,6 +468,7 @@ function App() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const navigation = useRef(0);
+  const navElement = useRef(null);
   const refreshVersion = useRef(0);
   const listVersion = useRef(0);
 
@@ -451,11 +494,21 @@ function App() {
     }).catch((issue) => setError(issue.message)).finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    const menu = navElement.current;
+    const current = menu?.querySelector('[aria-current="page"]');
+    if (!current || menu.scrollWidth <= menu.clientWidth) return;
+    const item = current.getBoundingClientRect();
+    const frame = menu.getBoundingClientRect();
+    if (item.left < frame.left) menu.scrollLeft += item.left - frame.left - 3;
+    else if (item.right > frame.right) menu.scrollLeft += item.right - frame.right + 3;
+  }, [view]);
+
   function go(next) {
     navigation.current += 1;
     const url = new URL(window.location.href);
     url.searchParams.delete('document');
-    if (['effects', 'priorities', 'sources'].includes(next)) url.searchParams.set('view', next);
+    if (['effects', 'priorities', 'sources', 'evals', 'portfolio'].includes(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);
     setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
@@ -511,12 +564,15 @@ function App() {
     if (documentIds.has(document?.id)) refreshEstimate(document.id);
   }
 
-  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['priorities', 'Приоритеты'], ['effects', 'Фактический эффект'], ['llm', 'ИИ и расходы']];
+  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['priorities', 'Приоритеты'], ['effects', 'Фактический эффект'], ['portfolio', 'Карта автоматизации'], ['llm', 'ИИ и расходы'], ['evals', 'Качество ИИ']];
   return <div className="app">
     <header className="topbar">
-      <button className="brand" onClick={() => go('library')} aria-label="Регламент, главная"><ReglamentMark /><span>Регламент</span></button>
-      <nav aria-label="Рабочее пространство">{nav.map(([key, label]) => <button key={key} className="nav-item" onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}>{label}</button>)}</nav>
-      <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={reviewsChanged} onOpen={open} />
+      <button className="brand" onClick={() => go('library')} aria-label="Reglatrix, главная"><BrandWordmark /></button>
+      <nav ref={navElement} aria-label="Рабочее пространство">{nav.map(([key, label]) => <button key={key} className="nav-item" onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}>{label}</button>)}</nav>
+      <div className="topbar-actions">
+        <ThemeSwitch />
+        <ReviewInbox api={api} enabled={connected === true && !loading} onUpdate={reviewsChanged} onOpen={open} />
+      </div>
     </header>
     <div className="workspace">
       <main>
@@ -525,6 +581,8 @@ function App() {
         {loading ? <div className="loading" role="status"><LoaderCircle className="spin" size={25} /> Загружаем данные</div> : document ?
           <Report key={document.id} document={document} initialFinding={initialFinding} model={model} diagramModel={diagramModel} backward={() => go(view)} refresh={(report) => { setDocument(active => active?.id === report.id ? report : active); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
           view === 'llm' ? <LLMSettings api={api} onSaved={() => reload().catch((issue) => setError(issue.message))} /> :
+          view === 'evals' ? <Evals api={api} Dialog={Modal} /> :
+          view === 'portfolio' ? <Portfolio api={api} documents={documents} reload={reload} open={open} /> :
           view === 'sources' ? <Sources onImport={(data, done) => importDocuments('/import/source', json('POST', data), done)} busy={busy} /> :
           view === 'priorities' ? <Priorities Dialog={Modal} api={api} open={open} /> :
           view === 'effects' ? <EffectsPage Dialog={Modal} api={api} open={open} /> :
@@ -538,5 +596,6 @@ function App() {
   </div>;
 }
 
+initializeTheme();
 createRoot(window.document.getElementById('root')).render(window.location.pathname === '/implementation-review'
   ? <SpecialistPage api={api} /> : <App />);

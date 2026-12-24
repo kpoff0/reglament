@@ -143,6 +143,19 @@ def public(row, context):
             "outdated": row["input_digest"] != digest(context)} if row else None
 
 
+def history(db, document_id, signature):
+    return db.execute("""SELECT revision, input_digest, artifact->>'generated_at' AS generated_at,
+                          artifact->>'model' AS model, artifact->>'target' AS target FROM specification_versions
+                          WHERE document_id=%s AND scenario_key=%s ORDER BY saved_at DESC, revision""",
+                      (document_id, signature)).fetchall()
+
+
+def version(db, document_id, signature, revision):
+    return db.execute("""SELECT revision, input_digest, artifact FROM specification_versions
+                         WHERE document_id=%s AND scenario_key=%s AND revision=%s""",
+                      (document_id, signature, revision)).fetchone()
+
+
 def generation_messages(context, request):
     return [
         {"role": "system", "content": (

@@ -1,7 +1,7 @@
 self.addEventListener('push', (event) => {
   const item = event.data?.json();
   if (!Number.isSafeInteger(item?.documentId) || item.documentId < 1) return;
-  event.waitUntil(self.registration.showNotification('Регламент', {
+  event.waitUntil(self.registration.showNotification('Reglatrix', {
     body: 'Специалист оценил стоимость внедрения.',
     tag: 'implementation-review-' + item.notificationId,
     data: { documentId: item.documentId },

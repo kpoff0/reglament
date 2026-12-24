@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import httpx
 
 from .extract import extract_text, extension, checked_read, ImportError, MAX_FILE
-from .llm import complete, accounts, fetch_models, LLMError
+from .llm import complete, accounts, fetch_models, BudgetError, LLMError
 
 MAX_VISUALS = 16
 MAX_PIXELS = 20_000_000
@@ -124,13 +124,15 @@ def supports_images(config):
     return any(item["id"] == config["model"] and "image" in item["input_modalities"] for item in fetch_models(account))
 
 
-def read_visuals(visuals, config, document_id=None):
-    result = []
+def read_visuals(visuals, config, document_id=None, *, saved=(), before_image=None, after_image=None):
+    result = list(saved)
     try:
         enabled = bool(config and supports_images(config))
     except (httpx.HTTPError, LLMError, ValueError):
         enabled = False
-    for visual in visuals:
+    for visual in visuals[len(result):]:
+        if before_image:
+            before_image()
         item = {key: value for key, value in visual.items() if key != "data_url"}
         if visual.get("error") or not enabled:
             item.update(status="unread", error=visual.get("error") or "Выберите доступную модель с поддержкой изображений.")
@@ -148,9 +150,13 @@ def read_visuals(visuals, config, document_id=None):
                         {"type": "image_url", "image_url": {"url": visual["data_url"]}}]},
                 ], document_id)
                 item.update(status="read", **reading.model_dump())
-            except LLMError:
+            except LLMError as error:
+                if before_image and isinstance(error, BudgetError):
+                    raise
                 item.update(status="unread", error="LLM не смогла прочитать изображение. Текстовая часть не заменяет его проверку.")
         result.append(item)
+        if after_image:
+            after_image(item)
     return result
 
 

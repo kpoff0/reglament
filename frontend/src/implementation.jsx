@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Check, CircleHelp, LoaderCircle } from 'lucide-react';
-import { ReglamentMark } from './workflow.jsx';
+import { BrandWordmark } from './branding.jsx';
 
 const money = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 });
 const time = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -41,7 +41,7 @@ export function SpecialistPage({ api }) {
 
   return <main className="specialist-page">
     <header className="specialist-header">
-      <span className="brand"><ReglamentMark /><span>Регламент</span></span>
+      <span className="brand"><BrandWordmark /></span>
       <h1>Оценка внедрения</h1>
       {review?.responsible && <p>Ответственный · {review.responsible}</p>}
     </header>

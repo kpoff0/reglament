@@ -6,6 +6,9 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
   const [target, setTarget] = useState('codex');
   const [notes, setNotes] = useState('');
   const [warnings, setWarnings] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [comparison, setComparison] = useState(null);
+  const [comparing, setComparing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -16,20 +19,20 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
     let active = true;
     api(route + '?signature=' + finding.signature).then((value) => {
       if (!active) return;
-      setArtifact(value.specification); setWarnings(value.warnings);
+      setArtifact(value.specification); setWarnings(value.warnings); setHistory(value.history || []);
       if (value.specification) { setTarget(value.specification.target); setNotes(value.specification.notes); }
     }).catch((issue) => { if (active) setError(issue.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [route, finding.signature]);
   const changed = artifact && (target !== artifact.target || notes.trim() !== artifact.notes);
-  const locked = busy || exporting;
+  const locked = busy || exporting || comparing;
   const canExport = artifact && !artifact.outdated && !changed && !locked;
   async function generate() {
     setBusy(true); setError(''); setNotice('');
     try {
       const value = await api(route, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ signature: finding.signature, target, notes, expected_revision: artifact?.revision || null }) });
-      setArtifact(value.specification); setWarnings(value.warnings); setNotes(value.specification.notes);
+      setArtifact(value.specification); setWarnings(value.warnings); setNotes(value.specification.notes); setHistory(value.history || []);
       setNotice('ТЗ сохранено. Проверьте требования, допущения и открытые вопросы перед передачей агенту.');
     } catch (issue) { setError(issue.message); }
     finally { setBusy(false); }
@@ -39,7 +42,7 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
     try {
       const current = await api(route + '?signature=' + finding.signature);
       const latest = current.specification;
-      setArtifact(latest); setWarnings(current.warnings);
+      setArtifact(latest); setWarnings(current.warnings); setHistory(current.history || []);
       if (!latest || latest.outdated) throw new Error('Исходные данные изменились. Сформируйте ТЗ заново перед передачей агенту.');
       if (latest.revision !== artifact.revision) {
         setTarget(latest.target); setNotes(latest.notes);
@@ -55,6 +58,14 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
       }
     } catch (issue) { setError(issue.message); }
     finally { setExporting(false); }
+  }
+  async function compare(revision) {
+    setComparison(null); setError('');
+    if (!revision) return;
+    setComparing(true);
+    try { setComparison(await api(`${route}/history/${revision}?signature=${finding.signature}`)); }
+    catch (issue) { setError(issue.message); }
+    finally { setComparing(false); }
   }
   function download(current) {
     const url = URL.createObjectURL(new Blob([current.markdown], { type: 'text/markdown;charset=utf-8' }));
@@ -87,6 +98,15 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
           </div>
           <label className="sr-only" htmlFor="specification-markdown">Текст технического задания</label>
           <textarea id="specification-markdown" className="specification-markdown" readOnly value={artifact.markdown} spellCheck={false} />
+          {history.length > 1 && <details className="specification-history"><summary>История версий · {history.length}</summary>
+            <label>Сравнить с текущим ТЗ<select value={comparison?.revision || ''} disabled={locked} onChange={(event) => compare(event.target.value)}>
+              <option value="">Выберите версию</option>{history.filter((version) => version.revision !== artifact.revision).map((version) =>
+                <option key={version.revision} value={version.revision}>{new Date(version.generated_at).toLocaleString('ru-RU')} · {version.target === 'claude' ? 'Claude Code' : 'Codex'} · {version.model}</option>)}
+            </select></label>
+            {comparing && <p className="loading">Загружаем версию…</p>}
+            {comparison && <div className="specification-comparison"><label>Выбранная версия<textarea className="specification-markdown" value={comparison.markdown} readOnly /></label>
+              <label>Текущая версия<textarea className="specification-markdown" value={artifact.markdown} readOnly /></label></div>}
+          </details>}
         </section>}
       </>}
       {notice && <p className="notice success" role="status">{notice}</p>}

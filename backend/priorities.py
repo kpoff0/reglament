@@ -221,7 +221,7 @@ def get_priorities(response: Response):
     response.headers['Cache-Control'] = 'no-store'
     with connect() as db:
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-        docs = db.execute("""SELECT id, name, report->'findings' AS findings, estimate
+        docs = db.execute("""SELECT id, name, department, report->'findings' AS findings, estimate
                              FROM documents ORDER BY id DESC""").fetchall()
         ids = [row['id'] for row in docs]
         excluded = feedback.rejected_keys(db, ids)
@@ -252,7 +252,8 @@ def get_priorities(response: Response):
             estimate_status, effect = confirmed_effect(saved, revisions.get(key), budget)
             stamp = source_stamp(specifications.get(key), revisions.get(key), specialist_budget)
             candidates.append({
-                'document_id': doc['id'], 'document_name': doc['name'], 'finding_id': finding['id'],
+                'document_id': doc['id'], 'document_name': doc['name'], 'department': doc.get('department', ''),
+                'kind': finding['kind'], 'finding_id': finding['id'],
                 'signature': signature, 'title': finding['title'], 'proposal': finding['proposal'],
                 'assessment': assessment, 'budget': budget, 'specialist_budget': specialist_budget,
                 'estimate_status': estimate_status, 'effect': effect, 'assessment_status': assessment_status(assessment, stamp),

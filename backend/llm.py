@@ -1,11 +1,18 @@
 """Server-only credentials, per-task routing and auditable OpenRouter spending."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import wraps
+from hashlib import sha256
 import json
 import os
 import re
 from time import monotonic
+from typing import Callable
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, HTTPException, Response
@@ -19,6 +26,9 @@ BASE = "https://openrouter.ai/api/v1"
 TASKS = {"analysis": "Анализ регламента", "diagrams": "Схемы AS-IS / TO-BE",
          "clarification": "Ответы и данные для расчёта", "vision": "Фотографии и скриншоты",
          "specification": "ТЗ для Codex / Claude", "priority": "Оценка приоритета"}
+USAGE_TASKS = {**TASKS, "relationships": "Связи между регламентами"}
+_meters = ContextVar("llm_usage_meters", default=())
+_eval_call_scope = ContextVar("llm_eval_call_scope", default=None)
 
 
 class LLMError(ValueError):
@@ -27,6 +37,117 @@ class LLMError(ValueError):
 
 class ResponseFormatError(LLMError):
     pass
+
+
+class BudgetError(LLMError):
+    pass
+
+
+@dataclass
+class UsageMeter:
+    limit: Decimal | None = None
+    spent: Decimal = Decimal(0)
+    unknown: int = 0
+    requests: int = 0
+    blocked: bool = False
+
+    def check(self):
+        if self.limit is not None and (self.spent >= self.limit or self.unknown):
+            self.blocked = True
+            raise BudgetError("Достигнут порог расходов или провайдер не сообщил стоимость предыдущего запроса.")
+
+    def record(self, cost):
+        self.requests += 1
+        if cost is None:
+            self.unknown += 1
+        else:
+            self.spent += cost
+
+
+@contextmanager
+def track_usage(meter):
+    token = _meters.set((*_meters.get(), meter))
+    try:
+        yield meter
+    finally:
+        _meters.reset(token)
+
+
+@dataclass
+class EvalCallScope:
+    run_id: UUID
+    model_index: int
+    case_id: str
+    before_call: Callable[[], None] | None = None
+    steps: dict[str, int] = field(default_factory=dict)
+
+    def key(self, task, config, schema, messages):
+        step = self.steps.get(task, 0)
+        self.steps[task] = step + 1
+        digest = sha256(json.dumps([config, schema.model_json_schema(), messages], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        return (*self.receipt_key, task, step, digest)
+
+    @property
+    def receipt_key(self):
+        return self.run_id, self.model_index, self.case_id
+
+
+@contextmanager
+def track_eval_calls(run_id, model_index, case_id, before_call=None):
+    token = _eval_call_scope.set(EvalCallScope(run_id, model_index, case_id, before_call))
+    try:
+        yield
+    finally:
+        _eval_call_scope.reset(token)
+
+
+def previous_eval_answer(key):
+    with connect() as db:
+        row = db.execute("""SELECT answer FROM ai_eval_model_outputs
+                          WHERE (run_id, model_index, case_id, task, step, input_digest) = (%s,%s,%s,%s,%s,%s)""", key).fetchone()
+    return row["answer"] if row else None
+
+
+def reserve_eval_call(scope, config, task, document_id):
+    # A worker that dies before receiving or recording the answer leaves uncertain usage.
+    with connect() as db:
+        row = db.execute("""INSERT INTO llm_usage (eval_run_id, eval_model_index, eval_case_id, account_id,
+                          model, task, document_id, status, duration_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,'pending',0) RETURNING id""",
+                         (*scope.receipt_key, config["account_id"], config["model"], task, document_id)).fetchone()
+        return row["id"]
+
+
+def finish_eval_call(receipt, key, answer, usage, status, elapsed):
+    with connect() as db:
+        db.execute("""UPDATE llm_usage SET prompt_tokens=%s, completion_tokens=%s, cost=%s, status=%s, duration_ms=%s WHERE id=%s""",
+                   (usage.get("prompt_tokens"), usage.get("completion_tokens"), number(usage.get("cost")), status, elapsed, receipt))
+        if answer is not None:
+            db.execute("""INSERT INTO ai_eval_model_outputs (run_id, model_index, case_id, task, step, input_digest, answer)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", (*key, Jsonb(answer.model_dump(mode="json"))))
+
+
+def budget_limit(name):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    limit = number(raw)
+    if limit is None or limit <= 0:
+        raise BudgetError(f"Укажите положительный порог расходов в {name} или оставьте переменную пустой.")
+    return limit
+
+
+def operation_budget(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        try:
+            limit = budget_limit("LLM_OPERATION_BUDGET_USD")
+        except BudgetError as error:
+            raise HTTPException(422, str(error)) from None
+        if limit is None:
+            return function(*args, **kwargs)
+        with track_usage(UsageMeter(limit=limit)):
+            return function(*args, **kwargs)
+    return wrapped
 
 
 def accounts():
@@ -170,7 +291,7 @@ def settings(response: Response):
     # Listing metadata and credits never invokes a paid completion.
     with ThreadPoolExecutor(max_workers=4) as executor:
         public = list(executor.map(inspect_account, configured))
-    return {"accounts": public, "tasks": TASKS,
+    return {"accounts": public, "tasks": TASKS, "usage_tasks": USAGE_TASKS,
             "selections": {task: selection(task) for task in TASKS}, "usage": usage_summary(),
             "local_model": os.getenv("OLLAMA_MODEL") if os.getenv("OLLAMA_URL") else None,
             "config_error": error}
@@ -222,7 +343,11 @@ def save_settings(choices: TaskChoices):
 def record_usage(config, task, document_id, usage, status, elapsed):
     # Do not store API keys, prompts, source documents or model answers in the ledger.
     with connect() as db:
-        db.execute("""INSERT INTO llm_usage
+        insert_usage(db, config, task, document_id, usage, status, elapsed)
+
+
+def insert_usage(db, config, task, document_id, usage, status, elapsed):
+    db.execute("""INSERT INTO llm_usage
             (account_id, model, task, document_id, prompt_tokens, completion_tokens, cost, status, duration_ms)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (config["account_id"], config["model"], task, document_id,
@@ -230,7 +355,49 @@ def record_usage(config, task, document_id, usage, status, elapsed):
 
 
 def complete(task, config, schema, messages, document_id=None):
+    limit = budget_limit("LLM_DOCUMENT_BUDGET_USD") if document_id is not None else None
+    if limit is None:
+        return _complete(task, config, schema, messages, document_id)
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(%s)", (-document_id,))
+        totals = db.execute("""SELECT coalesce(sum(cost), 0) AS spent,
+                            count(*) FILTER (WHERE cost IS NULL) AS unknown FROM llm_usage WHERE document_id=%s""", (document_id,)).fetchone()
+        if totals["spent"] >= limit or totals["unknown"]:
+            raise BudgetError("Достигнут порог расходов документа или часть его расходов неизвестна.")
+        try:
+            return _complete(task, config, schema, messages, document_id, db)
+        finally:
+            # Failed responses can carry a billable usage record too.
+            db.commit()
+
+
+def _complete(task, config, schema, messages, document_id, usage_db=None):
+    scope = _eval_call_scope.get()
+    key = scope.key(task, config, schema, messages) if scope else None
+    if key is not None:
+        cached = previous_eval_answer(key)
+        if cached is not None:
+            return schema.model_validate(cached)
+    meters = _meters.get()
+    for meter in meters:
+        meter.check()
     started, usage, status = monotonic(), {}, "error"
+    attempted, receipt, answer = False, None, None
+
+    def send(url, **options):
+        nonlocal attempted, receipt
+        endpoint = httpx.URL(url)
+        if endpoint.scheme not in {"http", "https"} or not endpoint.host:
+            raise LLMError("Неверный адрес подключения к модели.")
+        if "headers" in options:
+            httpx.Headers(options["headers"])
+        if scope is not None:
+            if scope.before_call is not None:
+                scope.before_call()
+            receipt = reserve_eval_call(scope, config, task, document_id)
+        attempted = True
+        return httpx.post(url, **options)
+
     try:
         if config["account_id"] == "local":
             local_messages = []
@@ -241,7 +408,7 @@ def complete(task, config, schema, messages, document_id=None):
                         "images": [part["image_url"]["url"].split(",", 1)[1] for part in message["content"] if part["type"] == "image_url"]})
                 else:
                     local_messages.append(message)
-            response = httpx.post(os.environ["OLLAMA_URL"].rstrip("/") + "/api/chat", json={
+            response = send(os.environ["OLLAMA_URL"].rstrip("/") + "/api/chat", json={
                 "model": config["model"], "stream": False, "format": schema.model_json_schema(),
                 "options": {"temperature": 0, "num_ctx": 8192}, "messages": local_messages,
             }, timeout=120)
@@ -255,7 +422,7 @@ def complete(task, config, schema, messages, document_id=None):
                 raise LLMError("Подключение удалено из .env.")
             # Schema in the prompt plus validation also works for models without native strict JSON schema.
             messages = [{"role": "system", "content": "Верни только JSON по схеме: " + json.dumps(schema.model_json_schema(), ensure_ascii=False)}, *messages]
-            response = httpx.post(BASE + "/chat/completions", headers=credential(account), json={
+            response = send(BASE + "/chat/completions", headers=credential(account), json={
                 "model": config["model"], "messages": messages, "stream": False,
                 "max_tokens": 6000,
             }, timeout=120)
@@ -269,12 +436,22 @@ def complete(task, config, schema, messages, document_id=None):
                 content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
             result = schema.model_validate_json(content)
         status = "ok"
+        answer = result
         return result
     except ValidationError as error:
         failures = error.errors(include_input=False, include_context=False, include_url=False)[:3]
         fields = "; ".join((".".join(map(str, item['loc'])) or "JSON") + ": " + item['type'] for item in failures)
         raise ResponseFormatError("Ответ модели не соответствует формату: " + fields) from None
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, IndexError, AttributeError):
         raise LLMError("Модель недоступна или вернула неподходящий ответ. Проверьте ключ, баланс и выбор модели.") from None
     finally:
-        record_usage(config, task, document_id, usage, status, int((monotonic() - started) * 1000))
+        if attempted:
+            for meter in meters:
+                meter.record(number(usage.get("cost")))
+            elapsed = int((monotonic() - started) * 1000)
+            if receipt is not None:
+                finish_eval_call(receipt, key, answer, usage, status, elapsed)
+            elif usage_db is None:
+                record_usage(config, task, document_id, usage, status, elapsed)
+            else:
+                insert_usage(usage_db, config, task, document_id, usage, status, elapsed)

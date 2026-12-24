@@ -6,7 +6,8 @@ import zipfile
 from PIL import Image, ImageDraw
 
 from .analysis import analyze, ModelFindings
-from .vision import extract_document, read_visuals, augmented_text
+from .analysis_jobs import Paused
+from .vision import extract_document, read_visuals, augmented_text, VisualReading
 
 
 def screenshot():
@@ -49,6 +50,23 @@ class VisionTests(TestCase):
             report = analyze("Описание процесса.", True, {"model": "test"}, visuals=[{}])
         self.assertEqual(report["mode"], "partial")
         self.assertEqual(report["visuals_reviewed"], 0)
+
+    def test_pause_between_images_preserves_first_reading(self):
+        visuals = [{"id": f"image-{index}", "label": f"Страница {index}", "data_url": "data:image/jpeg;base64,x"} for index in range(3)]
+        checkpoint = []
+
+        def check():
+            if checkpoint:
+                raise Paused()
+
+        reading = VisualReading(transcription="Заявка на ремонт", description="Показана форма подачи заявки", limitations=[])
+        with patch("backend.vision.supports_images", return_value=True), patch("backend.vision.complete", return_value=reading) as complete:
+            with self.assertRaises(Paused):
+                read_visuals(visuals, {"model": "test"}, before_image=check, after_image=checkpoint.append)
+            complete.assert_called_once()
+            resumed = read_visuals(visuals, {"model": "test"}, saved=checkpoint)
+        self.assertEqual(complete.call_count, 3)
+        self.assertEqual([item["id"] for item in resumed], [visual["id"] for visual in visuals])
 
     def test_recognized_text_has_explicit_visual_ranges(self):
         text, ranges = augmented_text("Регламент.", [{"id": "page-2", "label": "Страница 2", "status": "read", "transcription": "Скопировать заявку в журнал.", "description": "Окна двух систем.", "limitations": []}])

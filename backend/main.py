@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from typing import Annotated
 import zipfile
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
@@ -14,9 +15,9 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications, effects, priorities
+from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications, effects, priorities, evals, process_graph, portfolio, analysis_jobs
 from .analysis import analyze
-from .process_diagrams import build_diagrams, infer_actor
+from .process_diagrams import infer_actor
 from .economics import Estimate, calculate
 from .extract import MAX_FILES, MAX_EXPANDED, ImportError, archive_entries, extract_text, extension, checked_read
 from .sources import SourceError, SourceRequest, limit_for, read_source
@@ -31,13 +32,17 @@ DIST = ROOT / "frontend" / "dist"
 async def lifespan(app):
     with database_session():
         initialize()
+        evals.recover()
+        analysis_jobs.recover()
         yield
 
 
-app = FastAPI(title="Регламент", lifespan=lifespan)
+app = FastAPI(title="Reglatrix", lifespan=lifespan)
 app.include_router(review_notifications.router)
 app.include_router(llm.router)
 app.include_router(priorities.router)
+app.include_router(evals.router)
+app.include_router(portfolio.router)
 
 
 @app.middleware("http")
@@ -89,21 +94,26 @@ def store_document(name, source, data, results):
             return
     content, visuals = vision.extract_document(name, data)
     config = llm.selection("analysis")
-    report = analyze(content, use_model=bool(config), model_config=config,
-                     feedback_examples=feedback.examples(content) if config else [],
-                     visuals=visuals, vision_config=llm.selection("vision"))
+    pending = analyze(content, visuals=visuals)
     with connect() as db:
         row = db.execute("""
             INSERT INTO documents (fingerprint, name, source, content, report, visuals)
             VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (fingerprint) DO NOTHING
             RETURNING id, name
-        """, (fingerprint, name, source, content, Jsonb(report), Jsonb(visuals))).fetchone()
-        if row:
-            results["imported"].append(row)
-        else:
+        """, (fingerprint, name, source, content, Jsonb(pending), Jsonb(visuals))).fetchone()
+        if not row:
             existing = db.execute("SELECT id, name FROM documents WHERE fingerprint = %s", (fingerprint,)).fetchone()
             results["duplicates"].append(existing)
+            return
+    if config:
+        report = analyze(content, use_model=True, model_config=config, document_id=row["id"],
+                         feedback_examples=feedback.examples(content, row["id"]), visuals=visuals, vision_config=llm.selection("vision"))
+        implementation.reconcile_scenarios([], report["findings"])
+        with connect() as db:
+            db.execute("UPDATE documents SET report = %s WHERE id = %s AND report = %s",
+                       (Jsonb(report), row["id"], Jsonb(pending)))
+    results["imported"].append(row)
 
 
 def ingest(name, data, source, results):
@@ -144,7 +154,7 @@ def documents():
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = db.execute("""
-            SELECT id, name, source, created_at, report->>'mode' AS mode,
+            SELECT id, name, source, department, created_at, report->>'mode' AS mode,
                    jsonb_array_length(report->'findings') AS findings,
                    (SELECT count(*) FROM jsonb_array_elements(report->'findings') AS item
                      WHERE item->>'kind' = 'bottleneck') AS bottlenecks,
@@ -175,7 +185,7 @@ def documents():
     return rows
 
 
-def document(db, document_id, lock=False):
+def document(db, document_id, lock=False, *, project_diagrams=True):
     query = "SELECT id, name, source, created_at, report, estimate, visuals FROM documents WHERE id = %s"
     row = db.execute(query + (" FOR UPDATE" if lock else ""), (document_id,)).fetchone()
     if not row:
@@ -190,9 +200,18 @@ def document(db, document_id, lock=False):
     for finding_id, saved in row["estimate"].items():
         revision = row["clarifications"].get(finding_id, {}).get("revision")
         saved["clarification_outdated"] = bool(revision or saved.get("clarification_revision")) and str(saved.get("clarification_revision")) != str(revision)
-    for node in row["report"].get("process_diagrams", {}).get("nodes", []):
+    draft = row["report"].get("process_diagrams", {})
+    for node in draft.get("nodes", []):
         # Older saved drafts gain lanes without another paid model call.
         node["actor"] = infer_actor(node["excerpt"], node.get("actor", ""))
+    if project_diagrams and draft.get("flows"):
+        excluded = {int(key) for key, item in row["finding_feedback"].items() if item["decision"] == "rejected"}
+        current_flow = process_graph.project_as_is(draft)
+        if current_flow is not None:
+            draft["flows"]["as-is"] = current_flow
+        proposed_flow = process_graph.project_to_be(draft, row["report"]["findings"], excluded)
+        if proposed_flow is not None:
+            draft["flows"]["to-be"] = proposed_flow
     row["implementation_reviews"] = implementation.reviews_for_document(db, row)
     return row
 
@@ -216,15 +235,20 @@ def get_visual(document_id: int, visual_id: str):
 
 
 @app.post("/api/documents/{document_id}/process-diagrams")
-def process_diagrams(document_id: int):
+@llm.operation_budget
+def process_diagrams(document_id: int, replace_edited: bool = False):
     with connect() as db:
         row = db.execute("SELECT content, report FROM documents WHERE id = %s", (document_id,)).fetchone()
+        excluded = feedback.rejected_keys(db, [document_id]).get(document_id, set())
     if not row:
         raise HTTPException(404, "Документ не найден.")
+    if row["report"].get("process_diagrams", {}).get("edited_variants") and not replace_edited:
+        raise HTTPException(409, "Подтвердите замену схем, в которых сохранены ручные правки.")
     config = llm.selection("diagrams")
     diagram_text, visual_ranges = vision.augmented_text(row["content"], row["report"].get("visual_reviews", []))
-    draft = build_diagrams(diagram_text, row["report"]["findings"], use_model=bool(config),
-                           model_config=config, document_id=document_id)
+    findings = [item for item in row["report"]["findings"] if implementation.scenario_key(item) not in excluded]
+    draft = process_graph.build_process(diagram_text, findings, config, document_id)
+    draft["revision"] = str(uuid4())
     for node in draft["nodes"]:
         for left, right, visual_id, label in visual_ranges:
             if left <= node["source_offset"] < right:
@@ -232,13 +256,68 @@ def process_diagrams(document_id: int):
                 break
     with connect() as db:
         current = document(db, document_id, lock=True)
-        if [implementation.scenario_key(item) for item in current["report"]["findings"]] != [
-                implementation.scenario_key(item) for item in row["report"]["findings"]]:
+        analysis_before = [{key: value for key, value in item.items() if key != "signature"} for item in row["report"]["findings"]]
+        analysis_after = [{key: value for key, value in item.items() if key != "signature"} for item in current["report"]["findings"]]
+        if (analysis_before != analysis_after or excluded != feedback.rejected_keys(db, [document_id]).get(document_id, set())
+                or current["report"].get("process_diagrams", {}).get("revision") != row["report"].get("process_diagrams", {}).get("revision")):
             raise HTTPException(409, "Анализ документа изменился. Обновите отчёт и постройте схемы заново.")
         # Patch only this key so saved calculations and concurrent report data survive.
         db.execute("UPDATE documents SET report = jsonb_set(report, '{process_diagrams}', %s) WHERE id = %s",
                    (Jsonb(draft), document_id))
         return document(db, document_id)
+
+
+def flow_variant(variant):
+    if variant not in {"as-is", "to-be"}:
+        raise HTTPException(404, "Вариант схемы не найден.")
+
+
+@app.put("/api/documents/{document_id}/process-diagrams/{variant}")
+def save_process_flow(document_id: int, variant: str, edit: process_graph.ProcessEdit):
+    flow_variant(variant)
+    with connect() as db:
+        current = document(db, document_id, lock=True, project_diagrams=False)
+        draft = current["report"].get("process_diagrams")
+        if not draft or draft.get("revision") != edit.revision:
+            raise HTTPException(409, "Схема изменилась. Обновите отчёт перед редактированием.")
+        try:
+            process_graph.validate(edit.graph, {node["id"] for node in draft["nodes"]})
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        edited_flow = edit.graph.model_dump()
+        if variant == "to-be":
+            excluded = {int(key) for key, item in current["finding_feedback"].items() if item["decision"] == "rejected"}
+            edited_flow = process_graph.preserve_hidden_proposals(draft, edited_flow, current["report"]["findings"], excluded)
+        draft.setdefault("flows", {})[variant] = edited_flow
+        draft["revision"] = str(uuid4())
+        edited = set(draft.get("edited_variants", [])) | {variant}
+        draft["edited_variants"] = sorted(edited)
+        db.execute("UPDATE documents SET report = jsonb_set(report, '{process_diagrams}', %s) WHERE id = %s",
+                   (Jsonb(draft), document_id))
+        return document(db, document_id)
+
+
+@app.get("/api/documents/{document_id}/process-diagrams/{variant}/bpmn")
+def process_bpmn(document_id: int, variant: str):
+    flow_variant(variant)
+    with connect() as db:
+        current = document(db, document_id)
+    draft = current["report"].get("process_diagrams")
+    if draft is None:
+        raise HTTPException(404, "Сначала постройте схему.")
+    flow = draft.get("flows", {}).get(variant)
+    if not flow:
+        findings = [item for item in current["report"]["findings"]
+                    if current["finding_feedback"].get(str(item["id"]), {}).get("decision") != "rejected"]
+        flow = process_graph.suggested_flow(draft, findings, variant)
+    try:
+        graph = process_graph.Graph.model_validate(flow)
+        process_graph.validate(graph, {node["id"] for node in draft["nodes"]})
+    except ValueError as error:
+        raise HTTPException(422, f"Исправьте схему перед экспортом. {error}") from None
+    return Response(process_graph.export_bpmn(graph, f"{current['name']} · {variant.upper()}"), media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="reglament-{document_id}-{variant}.bpmn"',
+                             "Cache-Control": "no-store"})
 
 
 def scenario(current, finding_id, allow_rejected=False):
@@ -262,6 +341,13 @@ def save_finding_feedback(document_id: int, finding_id: int, answer: feedback.Fe
             VALUES (%s, %s, %s, %s, %s) ON CONFLICT (document_id, scenario_key) DO UPDATE
             SET decision = EXCLUDED.decision, reason = EXCLUDED.reason, snapshot = EXCLUDED.snapshot, updated_at = now()""",
             (document_id, signature, answer.decision, answer.reason, Jsonb(finding)))
+        old_decision = current["finding_feedback"].get(str(finding_id), {}).get("decision")
+        draft = current["report"].get("process_diagrams", {})
+        if (old_decision == "rejected") != (answer.decision == "rejected") and any(
+            finding_id in node["finding_ids"] for node in draft.get("nodes", [])
+        ):
+            db.execute("""UPDATE documents SET report = jsonb_set(report, '{process_diagrams,revision}', %s) WHERE id = %s""",
+                       (Jsonb(str(uuid4())), document_id))
         return document(db, document_id)
 
 
@@ -332,6 +418,7 @@ def specialist_submit(answer: implementation.ReviewAnswer, response: Response, b
 
 
 @app.post("/api/import")
+@llm.operation_budget
 def import_files(files: Annotated[list[UploadFile], File()]):
     if len(files) > MAX_FILES:
         raise HTTPException(413, "За один раз можно загрузить до 100 файлов.")
@@ -346,6 +433,7 @@ def import_files(files: Annotated[list[UploadFile], File()]):
 
 
 @app.post("/api/import/demo")
+@llm.operation_budget
 def import_demo():
     results = new_results()
     ingest("Регламент ремонта оборудования.txt", (ROOT / "backend" / "demo.txt").read_bytes(), "demo", results)
@@ -353,6 +441,7 @@ def import_demo():
 
 
 @app.post("/api/import/source")
+@llm.operation_budget
 def import_source(request: SourceRequest):
     results = new_results()
     try:
@@ -365,7 +454,40 @@ def import_source(request: SourceRequest):
 
 
 @app.post("/api/documents/{document_id}/reanalyze")
+@llm.operation_budget
 def reanalyze(document_id: int):
+    return run_reanalysis(document_id)
+
+
+@app.get("/api/documents/{document_id}/analysis-job")
+def get_analysis_job(document_id: int, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return analysis_jobs.latest(document_id)
+
+
+@app.post("/api/documents/{document_id}/analysis-job", status_code=202)
+def start_analysis_job(document_id: int, background: BackgroundTasks):
+    if not llm.selection("analysis"):
+        raise HTTPException(409, "Выберите модель для анализа на вкладке «ИИ и расходы».")
+    job = analysis_jobs.start(document_id)
+    background.add_task(analysis_jobs.worker, job, run_reanalysis)
+    return analysis_jobs.latest(document_id)
+
+
+@app.post("/api/documents/{document_id}/analysis-job/{job_id}/stop")
+def stop_analysis_job(document_id: int, job_id: UUID):
+    analysis_jobs.stop(document_id, job_id)
+    return analysis_jobs.latest(document_id)
+
+
+@app.post("/api/documents/{document_id}/analysis-job/{job_id}/resume", status_code=202)
+def resume_analysis_job(document_id: int, job_id: UUID, background: BackgroundTasks):
+    analysis_jobs.resume(document_id, job_id)
+    background.add_task(analysis_jobs.worker, job_id, run_reanalysis)
+    return analysis_jobs.latest(document_id)
+
+
+def run_reanalysis(document_id, checkpoint=None):
     config = llm.selection("analysis")
     if not config:
         raise HTTPException(409, "Выберите модель для анализа на вкладке «ИИ и расходы».")
@@ -373,26 +495,47 @@ def reanalyze(document_id: int):
         row = db.execute("SELECT content, visuals FROM documents WHERE id = %s", (document_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Документ не найден.")
+    examples = feedback.examples(row["content"], document_id)
+    vision_config = llm.selection("vision")
+    if checkpoint:
+        inputs = [row["content"], row["visuals"], config, vision_config, examples, "analysis-v2"]
+        checkpoint.bind(sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest())
     report = analyze(row["content"], use_model=True, model_config=config, document_id=document_id,
-                     feedback_examples=feedback.examples(row["content"], document_id), visuals=row["visuals"],
-                     vision_config=llm.selection("vision"))
+                     feedback_examples=examples, visuals=row["visuals"], vision_config=vision_config,
+                     checkpoint=checkpoint)
+    if checkpoint and report["chunks_completed"] < report["chunks_total"]:
+        raise analysis_jobs.Paused(report["note"] or "Проверка прервана. Можно продолжить с сохранённых фрагментов.")
     if report["mode"] not in {"llm", "partial"}:
         raise HTTPException(502, (report["note"].strip() or "LLM не завершила анализ.") + " Предыдущий отчёт и расчёты сохранены.")
     with connect() as db:
-        previous = document(db, document_id, lock=True)
+        if checkpoint:
+            checkpoint.check(db)
+        previous = document(db, document_id, lock=True, project_diagrams=False)
         if report["mode"] == "partial" and (
             previous["report"]["mode"] == "llm" or previous["report"]["findings"] or previous["estimate"]
         ):
             reason = report["note"].strip() or "Модель вернула неполный результат."
-            return {**previous, "reanalyze_notice": reason + " Предыдущий отчёт и расчёты сохранены."}
+            notice = reason + " Предыдущий отчёт и расчёты сохранены."
+            if checkpoint:
+                checkpoint.complete(db, notice)
+            return {**previous, "reanalyze_notice": notice}
+        retained = implementation.reconcile_report(db, document_id, previous, report)
         old_ids = {implementation.scenario_key(f): str(f["id"]) for f in previous["report"]["findings"]}
-        retained = {}
-        for finding in report["findings"]:
-            old_id = old_ids.get(implementation.scenario_key(finding))
-            if old_id in previous["estimate"]:
-                retained[str(finding["id"])] = previous["estimate"][old_id]
+        old_draft = previous["report"].get("process_diagrams")
+        if old_draft and old_draft.get("edited_variants"):
+            new_ids = {old_ids[implementation.scenario_key(item)]: item["id"] for item in report["findings"]
+                       if implementation.scenario_key(item) in old_ids}
+            for node in old_draft["nodes"]:
+                node["finding_ids"] = [new_ids[str(item)] for item in node["finding_ids"] if str(item) in new_ids]
+            mapped = {item for node in old_draft["nodes"] for item in node["finding_ids"]}
+            old_draft["unmapped_finding_ids"] = [item["id"] for item in report["findings"] if item["id"] not in mapped]
+            old_draft["revision"] = str(uuid4())
+            old_draft["note"] = "Ручные правки сохранены. Сверьте схему с обновлённым отчётом."
+            report["process_diagrams"] = old_draft
         db.execute("UPDATE documents SET report = %s, estimate = %s WHERE id = %s",
                    (Jsonb(report), Jsonb(retained), document_id))
+        if checkpoint:
+            checkpoint.complete(db, "Проверка завершена.")
         return document(db, document_id)
 
 
@@ -441,6 +584,7 @@ def priority_context(db, document_id, signature):
 
 
 @app.post('/api/documents/{document_id}/priorities/{signature}/suggestion')
+@llm.operation_budget
 def suggest_priority(document_id: int, signature: str):
     config = llm.selection('priority')
     if not config:
@@ -521,10 +665,26 @@ def get_specification(document_id: int, finding_id: int, signature: str, respons
             raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
         context = specification_context(db, current, finding)
         row = specifications.load(db, document_id, signature)
-    return {"specification": specifications.public(row, context), "warnings": context["warnings"]}
+        versions = specifications.history(db, document_id, signature)
+    return {"specification": specifications.public(row, context), "warnings": context["warnings"], "history": versions}
+
+
+@app.get("/api/documents/{document_id}/findings/{finding_id}/specification/history/{revision}")
+def specification_version(document_id: int, finding_id: int, revision: UUID, signature: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with connect() as db:
+        current = document(db, document_id)
+        finding = scenario(current, finding_id)
+        if implementation.scenario_key(finding) != signature:
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        row = specifications.version(db, document_id, signature, revision)
+        if not row:
+            raise HTTPException(404, "Версия ТЗ не найдена.")
+        return specifications.public(row, specification_context(db, current, finding))
 
 
 @app.post("/api/documents/{document_id}/findings/{finding_id}/specification")
+@llm.operation_budget
 def generate_specification(document_id: int, finding_id: int, request: specifications.GenerateRequest):
     config = llm.selection("specification")
     if not config:
@@ -558,7 +718,10 @@ def generate_specification(document_id: int, finding_id: int, request: specifica
             SET revision = EXCLUDED.revision, input_digest = EXCLUDED.input_digest, artifact = EXCLUDED.artifact
             RETURNING revision, input_digest, artifact""",
             (document_id, request.signature, uuid4(), specifications.digest(context), Jsonb(artifact))).fetchone()
-    return {"specification": specifications.public(row, context), "warnings": context["warnings"]}
+        db.execute("""INSERT INTO specification_versions (document_id, scenario_key, revision, input_digest, artifact)
+                      VALUES (%s, %s, %s, %s, %s)""", (document_id, request.signature, row["revision"], row["input_digest"], Jsonb(row["artifact"])))
+        versions = specifications.history(db, document_id, request.signature)
+    return {"specification": specifications.public(row, context), "warnings": context["warnings"], "history": versions}
 
 
 @app.put("/api/documents/{document_id}/findings/{finding_id}/clarifications")
@@ -572,6 +735,7 @@ def save_clarifications(document_id: int, finding_id: int, answers: clarificatio
 
 
 @app.post("/api/documents/{document_id}/findings/{finding_id}/clarifications/analyze")
+@llm.operation_budget
 def analyze_clarifications(document_id: int, finding_id: int, answers: clarifications.Answers):
     config = llm.selection("clarification")
     if not config:

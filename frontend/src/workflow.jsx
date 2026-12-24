@@ -18,10 +18,6 @@ const documentWords = { one: 'документ', few: 'документа', many
 const scenarioWords = { one: 'сценарий', few: 'сценария', many: 'сценариев' };
 const bottleneckWords = { one: 'узкое место', few: 'узких места', many: 'узких мест' };
 
-export function ReglamentMark() {
-  return <span className="reglament-mark" aria-hidden="true"><i /><i /><i /></span>;
-}
-
 function WorkflowCard({ doc, source, onOpen }) {
   const review = doc.board_review;
   const effect = review?.effect;

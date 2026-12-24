@@ -104,7 +104,7 @@ export function LLMSettings({ api, onSaved }) {
         {data.usage.length ? <div className="table-scroll"><table><thead><tr><th>Подключение / модель</th><th>Задача</th><th>Запросы / ошибки</th><th>Токены вход / выход</th><th>Расход</th><th>За 60 минут</th><th>Прогноз в час</th></tr></thead>
           <tbody>{data.usage.map((row) => <tr key={JSON.stringify([row.account_id, row.model, row.task])}>
             <td>{data.accounts.find((account) => account.id === row.account_id)?.name || row.account_id}<br /><strong>{row.model}</strong></td>
-            <td>{data.tasks[row.task] || row.task}</td><td>{row.requests} / {row.failures}</td><td>{row.prompt_tokens} / {row.completion_tokens}</td>
+            <td>{data.usage_tasks?.[row.task] || data.tasks[row.task] || row.task}</td><td>{row.requests} / {row.failures}</td><td>{row.prompt_tokens} / {row.completion_tokens}</td>
             <td>{usd(row.known_cost)}{row.unknown_cost_requests > 0 && <small className="llm-unknown">Стоимость {row.unknown_cost_requests} запросов неизвестна</small>}</td>
             <td>{usd(row.last_hour_cost)}{row.last_hour_unknown > 0 && <small className="llm-unknown">Есть запросы без стоимости</small>}</td>
             <td>{usd(row.hourly_projection)}</td>

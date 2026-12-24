@@ -1,0 +1,88 @@
+:root[data-theme="lilac"] {
+  color-scheme: dark;
+  --paper: #121826;
+  --surface: #1b2234;
+  --text: #f3f1ff;
+  --muted: #b6bfd5;
+  --border: #414b65;
+  --accent: #c5bdff;
+  --accent-hover: #e0d9ff;
+  --tint: #2b2d49;
+  --green: #a7e4c4;
+  --light-green: #213833;
+  --amber: #f4ce98;
+  --light-amber: #392f2b;
+  --lilac-primary: #b0a7ff;
+  --lilac-panel: #222b40;
+  --lilac-field: #141c2d;
+  --lilac-active: #8d81de;
+  --lilac-info: #b7d5ff;
+  --lilac-info-soft: #23324a;
+  --lilac-danger: #ffb4b6;
+  background: var(--paper);
+  color: var(--text);
+}
+
+[data-theme="lilac"] a:not([class]),
+[data-theme="lilac"] a:not([class]):visited { color: var(--accent); }
+[data-theme="lilac"] :where(button, input, select, textarea, a, summary):focus-visible { outline-color: var(--lilac-primary); }
+[data-theme="lilac"] :is(input, textarea)::placeholder { color: #a1a9c1; }
+[data-theme="lilac"] .brand { border-color: #4a486c; }
+[data-theme="lilac"] .topbar nav { background: var(--lilac-field); }
+[data-theme="lilac"] .nav-item { color: var(--muted); }
+[data-theme="lilac"] .nav-item:hover { background: var(--tint); color: var(--text); }
+[data-theme="lilac"] .nav-item[aria-current] { background: var(--tint); color: var(--accent); box-shadow: none; }
+[data-theme="lilac"] .primary { background: var(--lilac-primary); color: var(--paper); }
+[data-theme="lilac"] .primary:hover:not(:disabled) { background: var(--accent-hover); }
+[data-theme="lilac"] :is(.counter, .pill:not(.green, .amber), .workflow-avatar, .source-step-number, .source-choice.selected .tile-icon) { background: var(--tint); color: var(--accent); }
+[data-theme="lilac"] .secondary:hover:not(:disabled) { border-color: var(--lilac-active); }
+[data-theme="lilac"] .portfolio-bar > div { background: var(--lilac-primary); }
+
+[data-theme="lilac"] .workflow-lane { --lane-color: var(--amber); --lane-tint: var(--light-amber); background: #292633; }
+[data-theme="lilac"] .workflow-lane.pending { --lane-color: var(--accent); --lane-tint: var(--tint); background: #24253b; }
+[data-theme="lilac"] .workflow-lane.assessed { --lane-color: var(--green); --lane-tint: var(--light-green); background: #1c2a30; }
+[data-theme="lilac"] .workflow-card { border-color: var(--border); }
+[data-theme="lilac"] :is(.workflow-card h3 svg, .workflow-effect dt, .result-grid small, .specialist-brief p) { color: var(--muted); }
+[data-theme="lilac"] :is(.workflow-card-foot, .workflow-effect, td) { border-color: var(--border); }
+[data-theme="lilac"] th { background: var(--lilac-panel); color: var(--text); }
+[data-theme="lilac"] tr:hover td { background: var(--lilac-panel); }
+
+[data-theme="lilac"] :is(.source-guide, .finding blockquote, .estimate-empty, .handoff-preview, .delivery-result,
+  .specialist-brief, .drop-zone, .process-view-switch, .effects-form) { background: var(--lilac-panel); }
+[data-theme="lilac"] :is(.finding blockquote, .source-form label, .source-token-link label, .field-grid label, .handoff-form label) { color: var(--text); }
+[data-theme="lilac"] :is(.source-choice:focus-within, .source-choice.selected, .source-help-toggle[aria-expanded="true"], .finding.active) { border-color: var(--lilac-active); }
+[data-theme="lilac"] .source-help-toggle { border-color: var(--border); }
+[data-theme="lilac"] :is(.source-help-toggle:hover:not(:disabled), .source-help-toggle[aria-expanded="true"], .drop-zone:hover, .drop-zone.drag) { background: var(--tint); }
+[data-theme="lilac"] :is(.source-form, .source-token-link, .field-grid, .handoff-form, .evals-panel, .evals-case,
+  .process-editor, .clarification-form, .specification-settings, .effects-form) :is(input:not([type="checkbox"]), select, textarea),
+[data-theme="lilac"] .specification-markdown { background: var(--lilac-field); border-color: var(--border); color: var(--text); }
+[data-theme="lilac"] .clarification-form textarea:disabled { background: var(--lilac-panel); }
+[data-theme="lilac"] :is(.success, .effects-status.completed) { background: var(--light-green); color: var(--green); }
+[data-theme="lilac"] :is(.calculation-result, .clarification-proposal, .effects-summary, .finding-business-case) { background: var(--light-green); }
+[data-theme="lilac"] :is(.warning, .note, .llm-unknown, .specification-warnings) { color: var(--amber); }
+[data-theme="lilac"] :is(.form-error, .finding-feedback-trigger:hover) { color: var(--lilac-danger); }
+[data-theme="lilac"] dialog::backdrop { background: #0a0d18b8; }
+
+[data-theme="lilac"] .llm-model-settings { background: var(--surface); }
+[data-theme="lilac"] :is(.llm-search-control, .llm-model-select select, .llm-catalog) { background: var(--lilac-field); border-color: var(--border); }
+[data-theme="lilac"] :is(.llm-task-grid .llm-task-card, .llm-catalog-header) { background: var(--lilac-panel); border-color: var(--border); }
+[data-theme="lilac"] .llm-model-select > svg { color: var(--accent); }
+[data-theme="lilac"] .llm-catalog-scroll { scrollbar-color: var(--lilac-active) var(--lilac-field); }
+
+[data-theme="lilac"] .process-view-switch button[aria-pressed="true"] { background: var(--tint); }
+[data-theme="lilac"] :is(.process-diagram-frame, .process-viewport, .process-lane) { background: var(--lilac-field); border-color: var(--border); }
+[data-theme="lilac"] .process-lane:nth-child(even) { background: var(--surface); }
+[data-theme="lilac"] :is(.process-pane-heading, .process-step-detail, .process-lane-label, .report-visuals, .effects-status) { background: var(--lilac-info-soft); color: var(--lilac-info); border-color: var(--border); }
+[data-theme="lilac"] .process-lane-label { border-left-color: #7898ed; }
+[data-theme="lilac"] .proposed-lane .process-lane-label { background: var(--light-green); color: var(--green); border-left-color: #71bda7; }
+[data-theme="lilac"] .process-pane-heading span { color: var(--muted); }
+[data-theme="lilac"] .finding-visual-source { color: var(--lilac-info); }
+[data-theme="lilac"] .process-task:not(.flow-decision, .flow-start, .flow-end, .flow-parallel) { background: #355b91; border-color: #658ad1; }
+[data-theme="lilac"] .process-task.automated-task:not(.flow-decision, .flow-start, .flow-end, .flow-parallel) { background: #285d56; border-color: #71bda7; }
+[data-theme="lilac"] .process-task.changing-task { border-color: #db9a3a; }
+[data-theme="lilac"] .process-task.flow-decision { background: var(--light-amber); border-color: #c18b3c; color: var(--amber); }
+[data-theme="lilac"] .process-task.flow-parallel { background: var(--tint); border-color: var(--lilac-active); color: var(--accent); }
+[data-theme="lilac"] .process-task:is(.flow-start, .flow-end) { background: var(--light-green); border-color: #71bda7; color: var(--green); }
+[data-theme="lilac"] .process-edges { --flow-line: #a1b5d7; --flow-event-fill: var(--surface); --flow-event-stroke: #9dbcf1; }
+[data-theme="lilac"] .process-edges text { fill: var(--lilac-info); }
+[data-theme="lilac"] .process-edge-label { stroke: var(--lilac-field); }

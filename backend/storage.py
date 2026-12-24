@@ -28,8 +28,8 @@ def database_session():
             _pool = None
 
 
-def connect():
-    if _pool is not None:
+def connect(*, dedicated=False):
+    if _pool is not None and not dedicated:
         return _pool.connection()
     return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row, connect_timeout=5)
 
@@ -58,6 +58,47 @@ def initialize():
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS llm_usage_created_idx ON llm_usage (created_at)")
+        db.execute("CREATE INDEX IF NOT EXISTS llm_usage_document_idx ON llm_usage (document_id) WHERE document_id IS NOT NULL")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS ai_eval_runs (
+                id uuid PRIMARY KEY,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                dataset text NOT NULL,
+                config jsonb NOT NULL,
+                status text NOT NULL,
+                message text NOT NULL DEFAULT ''
+            )
+        """)
+        db.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ai_eval_one_active ON ai_eval_runs ((true))
+            WHERE status IN ('queued', 'running', 'stopping')
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS ai_eval_results (
+                run_id uuid NOT NULL REFERENCES ai_eval_runs(id) ON DELETE CASCADE,
+                model_index integer NOT NULL,
+                case_id text NOT NULL,
+                result jsonb NOT NULL,
+                review jsonb,
+                PRIMARY KEY (run_id, model_index, case_id)
+            )
+        """)
+        db.execute("ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS eval_run_id uuid REFERENCES ai_eval_runs(id) ON DELETE SET NULL")
+        db.execute("ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS eval_model_index integer")
+        db.execute("ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS eval_case_id text")
+        db.execute("CREATE INDEX IF NOT EXISTS llm_usage_eval_idx ON llm_usage (eval_run_id, eval_model_index, eval_case_id) WHERE eval_run_id IS NOT NULL")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS ai_eval_model_outputs (
+                run_id uuid NOT NULL REFERENCES ai_eval_runs(id) ON DELETE CASCADE,
+                model_index integer NOT NULL,
+                case_id text NOT NULL,
+                task text NOT NULL,
+                step integer NOT NULL,
+                input_digest char(64) NOT NULL,
+                answer jsonb NOT NULL,
+                PRIMARY KEY (run_id, model_index, case_id, task, step, input_digest)
+            )
+        """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS documents (
                 id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -104,6 +145,29 @@ def initialize():
             )
         """)
         db.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS visuals jsonb NOT NULL DEFAULT '[]'::jsonb")
+        db.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS department text NOT NULL DEFAULT ''")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS scenario_archive (
+                document_id bigint NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                scenario_key char(64) NOT NULL,
+                snapshot jsonb NOT NULL,
+                estimate jsonb,
+                PRIMARY KEY (document_id, scenario_key)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS analysis_jobs (
+                id uuid PRIMARY KEY,
+                document_id bigint NOT NULL REFERENCES documents(id),
+                created_at timestamptz NOT NULL DEFAULT now(),
+                status text NOT NULL,
+                message text NOT NULL DEFAULT '',
+                checkpoint jsonb NOT NULL DEFAULT '{}'::jsonb
+            )
+        """)
+        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS analysis_job_active ON analysis_jobs (document_id)
+                      WHERE status IN ('queued','running','stopping')""")
+        db.execute("CREATE INDEX IF NOT EXISTS analysis_jobs_latest ON analysis_jobs (document_id, created_at DESC)")
         db.execute("""
             CREATE TABLE IF NOT EXISTS effect_monitors (
                 id uuid PRIMARY KEY,
@@ -172,6 +236,22 @@ def initialize():
                 artifact jsonb NOT NULL,
                 PRIMARY KEY (document_id, scenario_key)
             )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS specification_versions (
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                revision uuid NOT NULL,
+                input_digest char(64) NOT NULL,
+                artifact jsonb NOT NULL,
+                saved_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (document_id, scenario_key, revision)
+            )
+        """)
+        db.execute("""
+            INSERT INTO specification_versions (document_id, scenario_key, revision, input_digest, artifact)
+            SELECT document_id, scenario_key, revision, input_digest, artifact FROM scenario_specifications
+            ON CONFLICT DO NOTHING
         """)
         db.execute("""
             CREATE INDEX IF NOT EXISTS automation_handoffs_scenario_idx
