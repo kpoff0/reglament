@@ -1,0 +1,21 @@
+name: Предложение
+description: Предложить улучшение или новый сценарий
+title: "[Идея] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу нужно решить
+      description: Кто сталкивается с задачей и что сейчас неудобно?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Какого результата вы ожидаете
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Возможные варианты и ограничения

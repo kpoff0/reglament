@@ -1,0 +1,30 @@
+name: Ошибка
+description: Сообщить о сбое или неверном результате
+title: "[Ошибка] "
+body:
+  - type: markdown
+    attributes:
+      value: "Используйте учебные или обезличенные данные. Не публикуйте ключи, .env, пароли и внутренние регламенты."
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      description: Версия или коммит, способ запуска, модель и последовательность действий.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемый результат
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактический результат
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Минимальный обезличенный пример и сообщения об ошибке
