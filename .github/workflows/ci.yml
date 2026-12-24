@@ -48,3 +48,42 @@ jobs:
       - run: node --test src/*.test.js
       - run: pnpm build
       - run: pnpm audit --audit-level high
+
+  browser:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: reglatrix_e2e
+          POSTGRES_USER: reglatrix_e2e
+          POSTGRES_PASSWORD: e2e-only
+        ports:
+          - 55478:5432
+        options: >-
+          --health-cmd "pg_isready -U reglatrix_e2e -d reglatrix_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: frontend
+      - run: pnpm build
+        working-directory: frontend
+      - run: pnpm test:e2e
+        working-directory: frontend
+        env:
+          REGLATRIX_E2E_DATABASE_URL: postgresql://reglatrix_e2e:e2e-only@127.0.0.1:55478/reglatrix_e2e

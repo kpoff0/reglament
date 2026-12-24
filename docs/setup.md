@@ -98,3 +98,21 @@ docker compose up -d --build
 ## Проверка установки Windows
 
 В пустой тестовой базе запустите `.venv\Scripts\python.exe scripts\verify-windows.py`. Скрипт проверяет версию сервера через PostgreSQL, загружает тестовый регламент через HTTP, проверяет отказ расчёта без исходных данных и сохраняет расчёт с условными числами. После перезапуска приложения и базы выполните ту же команду с `--check-saved`, чтобы проверить сохранённый результат.
+
+## Сквозной тест Playwright
+
+Установите зависимости backend из `backend/requirements.txt` в Python 3.12. Подготовьте отдельную локальную базу PostgreSQL с именем `reglatrix_e2e`. Например, из корня репозитория в PowerShell:
+
+```powershell
+docker run --rm -d --name reglatrix-e2e-db -p 127.0.0.1:55478:5432 -e POSTGRES_DB=reglatrix_e2e -e POSTGRES_USER=reglatrix_e2e -e POSTGRES_PASSWORD=e2e-only postgres:17-alpine
+docker exec reglatrix-e2e-db pg_isready -U reglatrix_e2e -d reglatrix_e2e
+$env:REGLATRIX_E2E_DATABASE_URL = 'postgresql://reglatrix_e2e:e2e-only@127.0.0.1:55478/reglatrix_e2e'
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend exec playwright install chromium
+pnpm --dir frontend build
+pnpm --dir frontend test:e2e
+```
+
+Дождитесь сообщения `accepting connections` перед запуском теста. Playwright запускает FastAPI на свободном порту и создаёт отдельную схему PostgreSQL для прогона. После сценария он останавливает свой API и удаляет эту схему. Для выбора другого Python задайте `REGLATRIX_E2E_PYTHON`; по умолчанию тест использует `.venv` проекта или `python` из `PATH`. Для восстановления снимков укажите абсолютную папку в `REGLATRIX_E2E_SCREENSHOTS`. Запуски используют вымышленные документы и локальный имитатор ответов Ollama.
+
+После окончания проверок временный контейнер можно остановить командой `docker stop reglatrix-e2e-db`.
