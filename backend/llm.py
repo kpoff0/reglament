@@ -10,7 +10,7 @@ from time import monotonic
 import httpx
 from fastapi import APIRouter, HTTPException, Response
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from .storage import connect
 
@@ -22,6 +22,10 @@ TASKS = {"analysis": "Анализ регламента", "diagrams": "Схем�
 
 
 class LLMError(ValueError):
+    pass
+
+
+class ResponseFormatError(LLMError):
     pass
 
 
@@ -262,6 +266,10 @@ def complete(task, config, schema, messages, document_id=None):
             result = schema.model_validate_json(content)
         status = "ok"
         return result
+    except ValidationError as error:
+        failures = error.errors(include_input=False, include_context=False, include_url=False)[:3]
+        fields = "; ".join((".".join(map(str, item['loc'])) or "JSON") + ": " + item['type'] for item in failures)
+        raise ResponseFormatError("Ответ модели не соответствует формату: " + fields) from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         raise LLMError("Модель недоступна или вернула неподходящий ответ. Проверьте ключ, баланс и выбор модели.") from None
     finally:

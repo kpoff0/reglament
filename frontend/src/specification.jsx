@@ -64,7 +64,7 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
   return <Dialog title="ТЗ для Codex / Claude" onClose={onClose} busy={locked}>
     <div className="specification-editor">
       <p className="specification-scenario"><FileText size={17} />{finding.title}</p>
-      <p className="muted small">LLM подготовит черновик по этому сценарию, сохранённым ответам и актуальному расчёту. ТЗ можно передать агенту вручную.</p>
+      <p className="muted small">LLM подготовит и проверит черновик по этому сценарию, сохранённым ответам и актуальному расчёту. ТЗ можно передать агенту вручную после вашей проверки.</p>
       {loading ? <p className="loading" role="status">Загрузка сохранённого ТЗ…</p> : <>
         <div className="specification-settings">
           <label>Для какого агента<select value={target} onChange={(event) => setTarget(event.target.value)} disabled={locked}>
@@ -73,6 +73,7 @@ export function Specification({ Dialog, api, documentId, finding, onClose }) {
           <label>Дополнения к ТЗ <span className="muted">· необязательно</span><textarea rows={3} maxLength={4000} value={notes} disabled={locked}
             placeholder="Например: использовать текущий Python-проект, запускать локально; API учётной системы ещё нужно уточнить…"
             onChange={(event) => setNotes(event.target.value)} /></label>
+          <p className="muted small">Согласованные числовые критерии укажите здесь явно. Если пороги не заданы, приёмка будет описана по ожидаемым результатам без выдуманных процентов и SLA.</p>
         </div>
         {warnings.length > 0 && <details className="specification-warnings"><summary>Что требует уточнения · {warnings.length}</summary><ul>{warnings.map((item) => <li key={item}>{item}</li>)}</ul></details>}
         <button className="button primary" onClick={generate} disabled={locked}>{busy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}{busy ? 'Составляем ТЗ…' : artifact ? 'Сформировать ТЗ заново' : 'Сформировать ТЗ'}</button>

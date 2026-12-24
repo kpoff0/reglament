@@ -93,3 +93,13 @@ class LLMTests(TestCase):
         self.assertIsNone(llm.number("NaN"))
         self.assertIsNone(llm.number(True))
         self.assertEqual(llm.number("0"), Decimal(0))
+
+    def test_format_diagnostics_do_not_expose_raw_model_output(self):
+        secret_input = 'sensitive-private-text'
+        content = json.dumps({'steps': [{'title': secret_input}]})
+        with patch('backend.llm.accounts', return_value=[self.account()]), patch.dict(os.environ, {'TEST_LLM_KEY': 'secret'}), \
+                self.complete(content, {}), patch('backend.llm.record_usage'):
+            with self.assertRaises(llm.ResponseFormatError) as error:
+                llm.complete('specification', {'account_id': 'main', 'model': 'test'}, ModelProcess, [])
+        self.assertIn('missing', str(error.exception))
+        self.assertNotIn(secret_input, str(error.exception))
