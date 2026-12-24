@@ -67,15 +67,19 @@ def verify(base_url, check_saved):
                 review = client.post("/api/implementation-review", headers={"X-Implementation-Token": token},
                                      json={"amount": 63000}).raise_for_status().json()
                 assert float(review["amount"]) == 63000
-                estimate = client.get(document_url).raise_for_status().json()["estimate"][finding_id]
-                assert estimate["year_one"] == 57000 and estimate["payback"] == 6.3
             saved = client.get(document_url).raise_for_status().json()["estimate"][finding_id]
+            assert saved["hours"] == 18 and saved["net"] == 10000
+            assert saved["year_one"] == 57000 and saved["payback"] == 6.3
             with db.transaction():
                 stored = db.execute(
                     "SELECT estimate->%s::text FROM documents WHERE id = %s",
                     (finding_id, loaded["id"]),
                 ).fetchone()
-            assert stored and stored[0] == saved and saved["net"] == 10000
+            assert stored and stored[0], "Estimate is missing from PostgreSQL."
+            # The API derives this flag on read. Its presence in older rows is immaterial.
+            persisted = {key: value for key, value in stored[0].items() if key != "clarification_outdated"}
+            returned = {key: value for key, value in saved.items() if key != "clarification_outdated"}
+            assert persisted == returned, "Stored estimate does not match the estimate returned by the API."
             print(f"Document {loaded['id']}: {len(findings)} findings, {saved['hours']} hours, {saved['net']} RUB/month.")
 
 

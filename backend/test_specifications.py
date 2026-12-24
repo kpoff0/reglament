@@ -130,6 +130,42 @@ class SpecificationTests(TestCase):
         self.assertEqual(complete.call_count, 4)
         self.assertEqual(artifact['quality_review'], {'passed': True, 'repairs': 1})
         self.assertEqual(artifact['brief']['out_of_scope'], fixed.out_of_scope)
+        repair = complete.call_args_list[2].args[3][-1]['content']
+        self.assertIn('отдельную запись integrations', repair)
+        self.assertIn('до парсинга и блокирующий вопрос', repair)
+
+    def test_explicit_intake_exclusion_in_assumptions_cannot_pass_even_if_reviewer_misses_it(self):
+        bad = sample_brief()
+        bad.assumptions = ["Транспорт для получения писем (например, почтовый сервер или API) не входит в рамки задачи."]
+        bad.open_questions = ["Какой транспорт используется для получения писем: почта, API или файл?"]
+        clear_review = specs.QualityReview(issues=[])
+        with patch('backend.specifications.llm.complete', side_effect=[bad, clear_review, bad, clear_review]):
+            with self.assertRaisesRegex(specs.QualityError, "исключает необходимый вход"):
+                specs.generate(sample_context(), specs.GenerateRequest(signature='a'*64), {'model': 'test'}, 1)
+
+    def test_semantic_review_accepts_citations_to_hidden_exclusions_and_missing_input_contracts(self):
+        brief = sample_brief()
+        brief.assumptions = ["Обработчик получает письма сам, подключение к источнику оставим другим исполнителям."]
+        comments = specs.QualityReview(issues=[
+            {'code': 'input_scope', 'description': 'Не согласована передача писем от других исполнителей.',
+             'path': '/assumptions/0', 'quote': brief.assumptions[0]},
+            {'code': 'input_scope', 'description': 'Для заявленного приёма нет контракта передачи.',
+             'path': '/data_flow/0/description', 'quote': brief.data_flow[0].description},
+        ])
+        with patch('backend.specifications.llm.complete', return_value=comments):
+            issues = specs.review(brief, sample_context(), specs.GenerateRequest(signature='a'*64), {'model': 'test'}, 1)
+        self.assertEqual(len(issues), 2)
+        self.assertTrue(all(item.startswith('input_scope') for item in issues))
+
+    def test_agreed_upstream_delivery_does_not_require_replacing_the_mail_transport(self):
+        brief = sample_brief()
+        brief.in_scope.append("Принять .eml от действующего шлюза и передать его парсеру.")
+        brief.out_of_scope.append("Настройка транспорта для получения писем не входит в рамки задачи: письма передаёт действующий шлюз.")
+        brief.integrations.append(specs.Integration(system="Действующий шлюз", purpose="Передача .eml обработчику",
+                                                    contract_to_verify="Согласовать формат .eml, идентификатор и повторную доставку.",
+                                                    api_status="unknown", evidence=""))
+        request = specs.GenerateRequest(signature='a'*64, notes="Действующий шлюз передаёт .eml. Почтовый транспорт не меняем.")
+        self.assertEqual(specs.check_structure(brief, sample_context(), request), [])
 
     def test_unrepaired_unsupported_api_fact_cannot_be_saved_as_valid(self):
         bad = sample_brief()
@@ -141,7 +177,7 @@ class SpecificationTests(TestCase):
 
     def test_generator_upgrade_marks_previous_draft_outdated(self):
         context = sample_context()
-        previous = {**context, 'generator_version': 1}
+        previous = {**context, 'generator_version': 2}
         row = {'revision': uuid4(), 'input_digest': specs.digest(previous), 'artifact': {'markdown': 'старое ТЗ'}}
         self.assertTrue(specs.public(row, context)['outdated'])
 
