@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight,
-  CircleHelp, Cloud, Database, FileText, FolderOpen, Link2, LoaderCircle,
+  ArrowLeft, ArrowRight, ArrowUpRight, Check,
+  CircleHelp, Database, FileText, LoaderCircle,
   Search, Send, UploadCloud, X, Zap,
 } from 'lucide-react';
 import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
@@ -14,22 +14,9 @@ import { Clarifications } from './clarifications.jsx';
 import { Specification } from './specification.jsx';
 import { EffectTracking, EffectsPage } from './effects.jsx';
 import { Priorities } from './priorities.jsx';
+import { Sources, sourceNames as sources } from './sources.jsx';
 import './style.css';
 
-const sources = {
-  manual: 'Загрузка файла',
-  demo: 'Демонстрация',
-  folder: 'Папка на компьютере',
-  google: 'Google Drive',
-  yandex: 'Яндекс Диск',
-  bitrix: 'Битрикс24',
-};
-const providers = [
-  { id: 'folder', icon: FolderOpen, label: 'Подпапка каталога импорта', placeholder: 'Например, Цех № 2', help: 'Оставьте поле пустым, чтобы прочитать весь каталог импорта. Сюда можно подключить сетевой диск или папку, которую синхронизирует ваше хранилище.' },
-  { id: 'google', icon: Cloud, label: 'ID папки', placeholder: 'ID из адреса папки Google Drive', secret: 'Токен OAuth', help: 'Используйте OAuth-токен Google Drive с правом чтения файлов.' },
-  { id: 'yandex', icon: Database, label: 'Путь к папке', placeholder: 'disk:/Регламенты', secret: 'Токен OAuth', help: 'Используйте OAuth-токен Яндекс Диска с доступом на чтение.' },
-  { id: 'bitrix', icon: Link2, label: 'ID папки', placeholder: 'Например, 1234', secret: 'URL входящего вебхука', help: 'Нужен вебхук с доступом к Диску и правом чтения выбранной папки.' },
-];
 const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -82,32 +69,6 @@ function Upload({ onImport, onClose, busy }) {
       <div className="modal-actions"><button type="button" className="button secondary" onClick={onClose} disabled={busy}>Отмена</button><button className="button primary" disabled={!files.length || busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <UploadCloud size={17} />} Загрузить и проверить</button></div>
     </form>
   </Modal>;
-}
-
-function Sources({ onImport, busy }) {
-  const [selected, setSelected] = useState('folder');
-  const [location, setLocation] = useState('');
-  const [token, setToken] = useState('');
-  const provider = providers.find(({ id }) => id === selected);
-  const Icon = provider.icon;
-  function change(id) {
-    setSelected(id); setLocation(''); setToken('');
-  }
-  return <>
-    <div className="page-title"><div><h1>Источники</h1><p>Импортируйте регламенты из рабочих хранилищ.</p></div></div>
-    <div className="source-grid" aria-label="Доступные источники">
-      {providers.map(({ id, icon: ProviderIcon }) => <button key={id} type="button" className={'source-choice ' + (id === selected ? 'selected' : '')} onClick={() => change(id)} disabled={busy} aria-pressed={id === selected}><span className="tile-icon"><ProviderIcon size={20} /></span><strong>{sources[id]}</strong><ChevronRight size={17} className="source-arrow" /></button>)}
-    </div>
-    <form className="surface source-form" onSubmit={(event) => {
-      event.preventDefault();
-      onImport('/import/source', json('POST', { provider: selected, location: location.trim(), token: token.trim() }), () => setToken(''));
-    }}>
-      <div className="section-title"><span className="tile-icon"><Icon size={19} /></span><div><h2>{sources[selected]}</h2><p>{provider.help}</p></div></div>
-      <label>{provider.label}<input value={location} onChange={(event) => setLocation(event.target.value)} placeholder={provider.placeholder} required={selected !== 'folder'} maxLength={1024} /></label>
-      {provider.secret && <label>{provider.secret}<input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder={provider.secret} required maxLength={2048} /></label>}
-      <button className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <ArrowDownToLine size={17} />} Импортировать папку</button>
-    </form>
-  </>;
 }
 
 function Notice({ result, onClose }) {
@@ -451,7 +412,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
 function App() {
   const [view, setView] = useState(() => {
     const requestedView = new URLSearchParams(window.location.search).get('view');
-    return ['effects', 'priorities'].includes(requestedView) ? requestedView : 'library';
+    return ['effects', 'priorities', 'sources'].includes(requestedView) ? requestedView : 'library';
   });
   const [documents, setDocuments] = useState([]);
   const [document, setDocument] = useState(null);
@@ -494,7 +455,7 @@ function App() {
     navigation.current += 1;
     const url = new URL(window.location.href);
     url.searchParams.delete('document');
-    if (['effects', 'priorities'].includes(next)) url.searchParams.set('view', next);
+    if (['effects', 'priorities', 'sources'].includes(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);
     setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
@@ -564,7 +525,7 @@ function App() {
         {loading ? <div className="loading" role="status"><LoaderCircle className="spin" size={25} /> Загружаем данные</div> : document ?
           <Report key={document.id} document={document} initialFinding={initialFinding} model={model} diagramModel={diagramModel} backward={() => go(view)} refresh={(report) => { setDocument(active => active?.id === report.id ? report : active); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
           view === 'llm' ? <LLMSettings api={api} onSaved={() => reload().catch((issue) => setError(issue.message))} /> :
-          view === 'sources' ? <Sources onImport={importDocuments} busy={busy} /> :
+          view === 'sources' ? <Sources onImport={(data, done) => importDocuments('/import/source', json('POST', data), done)} busy={busy} /> :
           view === 'priorities' ? <Priorities Dialog={Modal} api={api} open={open} /> :
           view === 'effects' ? <EffectsPage Dialog={Modal} api={api} open={open} /> :
           view === 'savings' ? <Savings documents={documents} open={open} /> :

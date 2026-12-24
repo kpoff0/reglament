@@ -88,6 +88,20 @@ def local_entries(location):
             yield None, Entry(path.relative_to(selected).as_posix(), read_file)
 
 
+def google_folder_id(location):
+    if re.fullmatch(r"[a-zA-Z0-9_-]+", location):
+        return location
+    message = "Укажите ссылку на папку Google Drive или её ID."
+    try:
+        trusted_url(location, {"drive.google.com"})
+        match = re.fullmatch(r"/drive/(?:u/[0-9]+/)?folders/([a-zA-Z0-9_-]+)/?", urlsplit(location).path)
+    except ValueError as error:
+        raise SourceError(message) from error
+    if not match:
+        raise SourceError(message)
+    return match[1]
+
+
 def google_page(client, request, folder, prefix):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", folder):
         raise SourceError("Укажите ID папки Google Drive.")
@@ -218,7 +232,10 @@ def entries(request):
     if not request.token.get_secret_value() or not request.location.strip():
         raise SourceError("Укажите папку и учётные данные источника.")
     provider = {"google": google_page, "yandex": yandex_page, "bitrix": bitrix_page}[request.provider]
-    queue = deque([(request.location.strip(), "")])
+    location = request.location.strip()
+    if request.provider == "google":
+        location = google_folder_id(location)
+    queue = deque([(location, "")])
     seen = set()
     with httpx.Client(timeout=12, follow_redirects=False, trust_env=False) as client:
         while queue:
