@@ -8,7 +8,7 @@ class Estimate(BaseModel):
     before: Decimal = Field(gt=0, le=100_000, max_digits=10, decimal_places=2)
     after: Decimal = Field(ge=0, le=100_000, max_digits=10, decimal_places=2)
     hourly_cost: Decimal = Field(ge=0, le=10_000_000, max_digits=12, decimal_places=2)
-    monthly_cost: Decimal = Field(default=0, ge=0, le=1_000_000_000, max_digits=13, decimal_places=2)
+    monthly_cost: Decimal = Field(ge=0, le=1_000_000_000, max_digits=13, decimal_places=2)
 
 
 def calculate(assumptions, cost=None):

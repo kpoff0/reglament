@@ -1,13 +1,42 @@
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch, MagicMock
+from uuid import uuid4
 
-from .clarifications import Answers, Proposal, propose, save
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from .clarifications import Answers, EstimateRequest, Proposal, propose, save
 from .economics import Estimate, calculate
 from .feedback import useful_reason
 
 
 class ClarificationTests(TestCase):
+    def test_explicit_support_cost_is_required_but_zero_is_allowed(self):
+        values = {"frequency": 240, "before": 9, "after": 3, "hourly_cost": 900}
+        with self.assertRaises(ValidationError):
+            Estimate(**values)
+        self.assertEqual(Estimate(**values, monthly_cost=0).monthly_cost, 0)
+
+    def test_estimate_cannot_omit_or_forge_existing_answer_revision(self):
+        from .main import estimate
+        revision = uuid4()
+        db = MagicMock()
+        current = {"implementation_reviews": {}, "estimate": {}}
+        values = {"frequency": 240, "before": 9, "after": 3, "hourly_cost": 900, "monthly_cost": 3600}
+        with patch("backend.main.connect") as connect, patch("backend.main.document", return_value=current), \
+                patch("backend.main.scenario", return_value={"kind": "routine", "title": "test", "excerpt": "test", "proposal": "test"}), \
+                patch("backend.main.clarifications.load", return_value={"revision": revision}):
+            connect.return_value.__enter__.return_value = db
+            for supplied in (None, uuid4()):
+                with self.assertRaises(HTTPException) as error:
+                    estimate(1, 1, EstimateRequest(**values, clarification_revision=supplied))
+                self.assertEqual(error.exception.status_code, 409)
+            db.execute.assert_not_called()
+            result = estimate(1, 1, EstimateRequest(**values, clarification_revision=revision))
+            self.assertEqual(result["clarification_revision"], str(revision))
+            self.assertEqual(result["net"], 18000)
+
     def test_empty_follow_up_question_does_not_change_answer_revision(self):
         previous = {"revision": "existing", "answers": [{"question": "Как часто?", "answer": "240 в месяц"}], "context": ""}
         answers = Answers(signature="a" * 64, answers=[{"question": "Как часто?", "answer": "240 в месяц"},

@@ -162,7 +162,8 @@ def documents():
             row["review_estimates"] = dict(row["review_estimates"] or {})
             for item in row["review_findings"]:
                 saved = row["review_estimates"].get(str(item["id"]), {})
-                if saved.get("clarification_revision") and str(saved["clarification_revision"]) != revisions.get((row["id"], implementation.scenario_key(item))):
+                revision = revisions.get((row["id"], implementation.scenario_key(item)))
+                if (revision or saved.get("clarification_revision")) and str(saved.get("clarification_revision")) != revision:
                     row["review_estimates"].pop(str(item["id"]), None)
             row["estimated"] = any(str(item["id"]) in (row["review_estimates"] or {}) for item in row["review_findings"])
         summaries = implementation.board_reviews(db, rows)
@@ -185,8 +186,8 @@ def document(db, document_id, lock=False):
     by_key = {item["scenario_key"]: {key: value for key, value in item.items() if key != "scenario_key"} for item in clarification_rows}
     row["clarifications"] = {str(item["id"]): by_key[item["signature"]] for item in row["report"]["findings"] if item["signature"] in by_key}
     for finding_id, saved in row["estimate"].items():
-        if saved.get("clarification_revision"):
-            saved["clarification_outdated"] = str(saved["clarification_revision"]) != str(row["clarifications"].get(finding_id, {}).get("revision"))
+        revision = row["clarifications"].get(finding_id, {}).get("revision")
+        saved["clarification_outdated"] = bool(revision or saved.get("clarification_revision")) and str(saved.get("clarification_revision")) != str(revision)
     for node in row["report"].get("process_diagrams", {}).get("nodes", []):
         # Older saved drafts gain lanes without another paid model call.
         node["actor"] = infer_actor(node["excerpt"], node.get("actor", ""))
@@ -397,10 +398,9 @@ def estimate(document_id: int, finding_id: int, assumptions: clarifications.Esti
         finding = scenario(current, finding_id)
         if assumptions.signature and assumptions.signature != implementation.scenario_key(finding):
             raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
-        if assumptions.clarification_revision:
-            saved = clarifications.load(db, document_id, implementation.scenario_key(finding))
-            if not saved or str(saved["revision"]) != str(assumptions.clarification_revision):
-                raise HTTPException(409, "Ответы изменились. Подготовьте данные заново.")
+        saved = clarifications.load(db, document_id, implementation.scenario_key(finding))
+        if (saved or assumptions.clarification_revision) and (not saved or str(saved["revision"]) != str(assumptions.clarification_revision)):
+            raise HTTPException(409, "Ответы изменились. Обновите исходные числа по актуальным ответам.")
         amount = current["implementation_reviews"].get(str(finding_id), {}).get("amount")
         result = calculate(assumptions, amount)
         if assumptions.clarification_revision:

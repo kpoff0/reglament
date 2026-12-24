@@ -329,8 +329,16 @@ form > .muted { margin-top: 9px; }
 .workflow-analysis-state { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
 .clarification-form { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
 .clarification-form summary, .clarification-proposal summary { font-size: 13px; font-weight: 650; cursor: pointer; }
-.clarification-form label { margin-top: 12px; font-size: 12px; }
-.clarification-form textarea { width: 100%; resize: vertical; font-size: 13px; }
+.clarification-questions { display: grid; gap: 14px; margin: 18px 0; }
+.clarification-form label { display: block; min-width: 0; font-size: 13px; }
+.clarification-label { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 8px; line-height: 1.5; font-weight: 600; }
+.question-number { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 23px; height: 23px; border-radius: 8px; background: var(--tint); color: var(--accent); font-size: 11px; }
+.clarification-form textarea { display: block; width: 100%; min-height: 100px; resize: vertical; padding: 12px 14px; border: 1px solid #ded5e3; border-radius: 12px; background: #fffdfd; box-shadow: 0 2px 6px #352a3b05; font-size: 14px; line-height: 1.6; transition: border-color .15s, box-shadow .15s; }
+.clarification-form textarea:hover:not(:disabled) { border-color: #b6a4bf; }
+.clarification-form textarea:focus { outline: none; border-color: #8a5197; box-shadow: 0 0 0 3px #8a519719; }
+.clarification-form textarea:disabled { background: #f3eff4; opacity: .75; }
+.clarification-context { padding-top: 16px; border-top: 1px solid var(--border); }
+.clarification-context textarea { min-height: 140px; }
 .clarification-form > p, .clarification-proposal p { margin: 8px 0; font-size: 12px; }
 .clarification-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0; }
 .clarification-proposal { padding: 10px; margin-top: 10px; background: #edf2eb; border-radius: 8px; font-size: 12px; }

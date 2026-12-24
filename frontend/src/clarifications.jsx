@@ -1,14 +1,11 @@
 import React, { useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
+import { clarificationQuestions } from './clarification-questions.js';
 
 const labels = { frequency: 'Операций в месяц', before: 'Время до, мин', after: 'Время после, мин', hourly_cost: 'Стоимость часа, ₽', monthly_cost: 'Расходы в месяц, ₽' };
 
-export function Clarifications({ api, documentId, finding, saved, onInputs, onChanged, onSaved }) {
-  const [answers, setAnswers] = useState(() => {
-    const stored = saved?.answers || [];
-    return [...new Set([...(finding.questions || []), ...stored.map((item) => item.question), ...(saved?.proposal?.missing_information || [])])].slice(0, 16)
-      .map((question) => ({ question, answer: stored.find((item) => item.question === question)?.answer || '' }));
-  });
+export function Clarifications({ api, documentId, finding, saved, onInputs, onChanged, onSaved, onBusy }) {
+  const [answers, setAnswers] = useState(() => clarificationQuestions(finding.questions || [], saved?.answers || [], saved?.proposal?.missing_information || []));
   const [context, setContext] = useState(saved?.context || '');
   const [proposal, setProposal] = useState(saved?.proposal || null);
   const [busy, setBusy] = useState(false);
@@ -16,7 +13,7 @@ export function Clarifications({ api, documentId, finding, saved, onInputs, onCh
   const [error, setError] = useState('');
   function changed() { setNotice('Ответы изменены — сохраните или разберите их заново.'); setProposal(null); onChanged(); }
   async function submit(analyze) {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); onBusy?.(true); setError(''); setNotice('');
     try {
       const row = await api(`/documents/${documentId}/findings/${finding.id}/clarifications${analyze ? '/analyze' : ''}`, {
         method: analyze ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -26,18 +23,18 @@ export function Clarifications({ api, documentId, finding, saved, onInputs, onCh
       setNotice(analyze ? 'LLM подготовила исходные данные. Проверьте числа ниже перед расчётом.' : 'Ответы сохранены.');
       if (analyze && row.proposal) {
         onInputs(row.proposal.inputs, row.revision);
-        setAnswers((previous) => [...previous, ...row.proposal.missing_information.filter((question) => !previous.some((item) => item.question === question)).map((question) => ({ question, answer: '' }))].slice(0, 16));
+        setAnswers((previous) => clarificationQuestions(finding.questions || [], previous, row.proposal.missing_information));
       }
-      await onSaved?.();
+      await onSaved?.(row);
     } catch (issue) { setError(issue.message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusy?.(false); }
   }
   return <details className="clarification-form" open>
     <summary>Ответы на вопросы и данные для расчёта</summary>
     <p className="muted small">Уточните вопросы сценария. Ниже можно дополнить частоту, трудозатраты до и после, ставку и расходы. LLM предложит числа, расчёт выполнит приложение после вашей проверки.</p>
-    {answers.map((item, index) => <label key={item.question}>{item.question}<textarea rows={2} maxLength={1500} value={item.answer} disabled={busy}
-      onChange={(event) => { setAnswers((previous) => previous.map((answer, position) => position === index ? { ...answer, answer: event.target.value } : answer)); changed(); }} /></label>)}
-    <label>Дополнительные данные<textarea rows={3} maxLength={4000} value={context} disabled={busy}
+    <div className="clarification-questions">{answers.map((item, index) => <label className="clarification-question" key={item.question}><span className="clarification-label"><span className="question-number" aria-hidden="true">{index + 1}</span>{item.question}</span><textarea rows={3} placeholder="Ваш ответ или что пока неизвестно…" maxLength={1500} value={item.answer} disabled={busy}
+      onChange={(event) => { setAnswers((previous) => previous.map((answer, position) => position === index ? { ...answer, answer: event.target.value } : answer)); changed(); }} /></label>)}</div>
+    <label className="clarification-context"><span className="clarification-label">Дополнительные данные</span><textarea rows={4} maxLength={4000} value={context} disabled={busy}
       placeholder="Например: 4 отчёта в месяц; до — 90 минут, после — 10 минут; час — 900 ₽; поддержка — 500 ₽ в месяц"
       onChange={(event) => { setContext(event.target.value); changed(); }} /></label>
     <div className="clarification-actions"><button type="button" className="button secondary" onClick={() => submit(false)} disabled={busy}>Сохранить ответы</button>

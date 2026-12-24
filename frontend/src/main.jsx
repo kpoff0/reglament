@@ -150,19 +150,21 @@ const fields = [
 ];
 
 function Calculator({ documentId, finding, saved, review, clarification, onClarificationSaved, onSaved }) {
-  const [inputs, setInputs] = useState(saved?.inputs || {});
+  const [inputs, setInputs] = useState(saved?.clarification_outdated ? {} : saved?.inputs || {});
   const result = saved;
   const [draft, setDraft] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [clarificationRevision, setClarificationRevision] = useState(saved?.clarification_revision || null);
+  const [clarificationRevision, setClarificationRevision] = useState(clarification?.revision || saved?.clarification_revision || null);
+  const [answersDirty, setAnswersDirty] = useState(false);
+  const [answersBusy, setAnswersBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
+    if (answersDirty || answersBusy) return;
     setLoading(true); setError('');
     try {
       const current = await api('/documents/' + documentId + '/estimate/' + finding.id, json('PUT', {
-        ...Object.fromEntries(fields.filter(([name]) => name !== 'monthly_cost').map(([name]) => [name, inputs[name]])),
-        monthly_cost: inputs.monthly_cost || 0,
+        ...Object.fromEntries(fields.map(([name]) => [name, inputs[name]])),
         signature: finding.signature,
         clarification_revision: clarificationRevision,
       }));
@@ -173,16 +175,18 @@ function Calculator({ documentId, finding, saved, review, clarification, onClari
   return <section className="surface calculator">
     <div className="section-title"><span className="tile-icon blue"><Zap size={19} /></span><div><h2>Потенциальная экономия</h2><p>{finding.title}</p></div></div>
     <Clarifications api={api} documentId={documentId} finding={finding} saved={clarification}
-      onSaved={onClarificationSaved}
-      onChanged={() => { setDraft(true); setClarificationRevision(null); }}
-      onInputs={(values, revision) => { setInputs(values); setClarificationRevision(revision); setDraft(true); }} />
+      onBusy={setAnswersBusy}
+      onSaved={(row) => { setClarificationRevision(row.revision); setAnswersDirty(false); return onClarificationSaved?.(); }}
+      onChanged={() => { setDraft(true); setAnswersDirty(true); setInputs({}); setClarificationRevision(null); }}
+      onInputs={(values, revision) => { setInputs(values); setClarificationRevision(revision); setAnswersDirty(false); setDraft(true); }} />
     <h3 className="calculator-input-heading">Проверьте исходные числа</h3>
+    {answersDirty && <p className="note">Сначала сохраните изменённые ответы. Затем разберите их с LLM или заново введите числа вручную.</p>}
     <form onSubmit={submit}>
-      <div className="field-grid">{fields.map(([name, label, placeholder, step], index) => <label key={name}>{label}<input type="number" step={step} min={index < 2 ? step : '0'} value={inputs[name] ?? ''} required placeholder={placeholder} disabled={loading} onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }); setDraft(true); }} /></label>)}</div>
+      <div className="field-grid">{fields.map(([name, label, placeholder, step], index) => <label key={name}>{label}<input type="number" step={step} min={index < 2 ? step : '0'} value={inputs[name] ?? ''} required placeholder={placeholder} disabled={loading || answersDirty || answersBusy} onChange={(event) => { setInputs({ ...inputs, [name]: event.target.value }); setDraft(true); }} /></label>)}</div>
       <p className="implementation-cost"><strong>Стоимость внедрения.</strong> {review?.amount != null
         ? format.format(Number(review.amount)) + ' ₽ · оценка специалиста'
         : review ? 'Ожидает оценки специалиста' : 'Появится после оценки специалистом'}</p>
-      <button className="button primary" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Подтвердить числа и рассчитать</button>
+      <button className="button primary" disabled={loading || answersDirty || answersBusy}>{loading ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Подтвердить числа и рассчитать</button>
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
     {result && <div className="calculation-result" aria-live="polite">
