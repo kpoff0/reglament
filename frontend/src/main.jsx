@@ -11,6 +11,7 @@ import { ProcessDiagrams } from './process-diagrams.jsx';
 import { LLMSettings } from './llm-settings.jsx';
 import { FindingFeedback } from './finding-feedback.jsx';
 import { Clarifications } from './clarifications.jsx';
+import { Specification } from './specification.jsx';
 import './style.css';
 
 const sources = {
@@ -366,6 +367,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
   const [diagramBusy, setDiagramBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const [sending, setSending] = useState(null);
+  const [specifying, setSpecifying] = useState(null);
   const finding = activeFindings.find((item) => item.id === selected);
   async function reanalyze() {
     setChecking(true); setIssue('');
@@ -416,6 +418,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
           <div className="finding-actions">
             <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
             <button className="text-button" onClick={() => setSending(item)}><Send size={16} /> Передать на автоматизацию</button>
+            <button className="text-button" onClick={() => setSpecifying(item)}><FileText size={16} /> ТЗ для Codex / Claude</button>
           </div>
           {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} clarification={document.clarifications?.[item.id]} onClarificationSaved={() => api('/documents/' + id).then(refresh)} onSaved={saved} /></div>}
         </article>)}
@@ -431,6 +434,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
       {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} clarification={document.clarifications?.[finding.id]} onClarificationSaved={() => api('/documents/' + id).then(refresh)} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
     {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} onCreated={onHandoff} />}
+    {specifying && <Specification Dialog={Modal} api={api} documentId={id} finding={specifying} onClose={() => setSpecifying(null)} />}
   </>;
 }
 

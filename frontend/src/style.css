@@ -345,6 +345,21 @@ form > .muted { margin-top: 9px; }
 .clarification-proposal details > div { margin: 10px 0; }
 .clarification-proposal blockquote { margin: 5px 0; padding-left: 8px; border-left: 2px solid #9cad96; }
 .calculator-input-heading { font-size: 14px; margin: 0 0 12px; }
+.specification-editor { display: grid; gap: 16px; }
+dialog:has(.specification-editor) { width: min(940px, calc(100vw - 32px)); }
+.specification-scenario { display: flex; align-items: flex-start; gap: 9px; font-weight: 600; }
+.specification-settings { display: grid; gap: 16px; }
+.specification-settings label { display: block; font-size: 13px; font-weight: 600; }
+.specification-settings select, .specification-settings textarea { display: block; width: 100%; margin-top: 7px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: #fffdfd; font-weight: 400; line-height: 1.6; }
+.specification-settings select { max-width: 260px; }
+.specification-settings textarea { resize: vertical; min-height: 110px; }
+.specification-warnings { padding: 12px 14px; background: var(--light-amber); border-radius: 10px; font-size: 13px; }
+.specification-warnings summary { cursor: pointer; font-weight: 600; }
+.specification-editor > .button { justify-self: start; }
+.specification-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.specification-export { display: flex; gap: 8px; flex-wrap: wrap; }
+.specification-markdown { display: block; width: 100%; height: 440px; min-height: 240px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: #fbf8fc; resize: vertical; font: 13px/1.7 ui-monospace, Consolas, monospace; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .report-visuals { padding: 14px; background: #edf2f8; border: 1px solid #d5dee8; border-radius: 9px; margin: 14px 0; font-size: 13px; }
 .report-visuals summary { cursor: pointer; }
 .report-visuals article { margin-top: 12px; padding-top: 12px; border-top: 1px solid #d5dee8; }

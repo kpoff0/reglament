@@ -17,7 +17,8 @@ from .storage import connect
 router = APIRouter(prefix="/api/llm", tags=["LLM"])
 BASE = "https://openrouter.ai/api/v1"
 TASKS = {"analysis": "Анализ регламента", "diagrams": "Схемы AS-IS / TO-BE",
-         "clarification": "Ответы и данные для расчёта", "vision": "Фотографии и скриншоты"}
+         "clarification": "Ответы и данные для расчёта", "vision": "Фотографии и скриншоты",
+         "specification": "ТЗ для Codex / Claude"}
 
 
 class LLMError(ValueError):
@@ -122,7 +123,7 @@ def selection(task):
     saved = selections()
     if task in saved:
         return saved[task]
-    if task in {"clarification", "vision"} and saved.get("analysis"):
+    if task in {"clarification", "vision", "specification"} and saved.get("analysis"):
         return saved["analysis"]
     # Preserve existing Ollama installations until an explicit task choice is saved.
     if os.getenv("OLLAMA_URL") and os.getenv("OLLAMA_MODEL"):
@@ -178,6 +179,7 @@ class TaskChoices(BaseModel):
     diagrams: Choice | None = None
     clarification: Choice | None = None
     vision: Choice | None = None
+    specification: Choice | None = None
 
 
 @router.put("/settings")

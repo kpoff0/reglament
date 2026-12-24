@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 import zipfile
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
@@ -13,7 +14,7 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision
+from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications
 from .analysis import analyze
 from .process_diagrams import build_diagrams, infer_actor
 from .economics import Estimate, calculate
@@ -408,6 +409,61 @@ def estimate(document_id: int, finding_id: int, assumptions: clarifications.Esti
         current["estimate"][str(finding_id)] = result
         db.execute("UPDATE documents SET estimate = %s WHERE id = %s", (Jsonb(current["estimate"]), document_id))
     return result
+
+
+def specification_context(db, current, finding):
+    content = db.execute("SELECT content FROM documents WHERE id = %s", (current["id"],)).fetchone()["content"]
+    return specifications.snapshot(current, finding, content)
+
+
+@app.get("/api/documents/{document_id}/findings/{finding_id}/specification")
+def get_specification(document_id: int, finding_id: int, signature: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id)
+        if signature != implementation.scenario_key(finding):
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        context = specification_context(db, current, finding)
+        row = specifications.load(db, document_id, signature)
+    return {"specification": specifications.public(row, context), "warnings": context["warnings"]}
+
+
+@app.post("/api/documents/{document_id}/findings/{finding_id}/specification")
+def generate_specification(document_id: int, finding_id: int, request: specifications.GenerateRequest):
+    config = llm.selection("specification")
+    if not config:
+        raise HTTPException(409, "Выберите модель для ТЗ на вкладке «ИИ и расходы».")
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id)
+        if request.signature != implementation.scenario_key(finding):
+            raise HTTPException(409, "Сценарий изменился. Обновите отчёт.")
+        previous = specifications.load(db, document_id, request.signature)
+        if str(previous["revision"] if previous else None) != str(request.expected_revision):
+            raise HTTPException(409, "Сохранённое ТЗ изменилось. Закройте окно и откройте его заново.")
+        context = specification_context(db, current, finding)
+    try:
+        artifact = specifications.generate(context, request, config, document_id)
+    except llm.LLMError as error:
+        raise HTTPException(502, str(error) + " Прежнее ТЗ сохранено.") from None
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id)
+        if implementation.scenario_key(finding) != request.signature:
+            raise HTTPException(409, "Сценарий изменился во время генерации. Обновите отчёт.")
+        latest = specification_context(db, current, finding)
+        previous = specifications.load(db, document_id, request.signature)
+        if specifications.digest(latest) != specifications.digest(context):
+            raise HTTPException(409, "Исходные данные изменились во время генерации. ТЗ не заменено; повторите генерацию.")
+        if str(previous["revision"] if previous else None) != str(request.expected_revision):
+            raise HTTPException(409, "Другая генерация уже сохранила ТЗ. Откройте окно заново.")
+        row = db.execute("""INSERT INTO scenario_specifications (document_id, scenario_key, revision, input_digest, artifact)
+            VALUES (%s, %s, %s, %s, %s) ON CONFLICT (document_id, scenario_key) DO UPDATE
+            SET revision = EXCLUDED.revision, input_digest = EXCLUDED.input_digest, artifact = EXCLUDED.artifact
+            RETURNING revision, input_digest, artifact""",
+            (document_id, request.signature, uuid4(), specifications.digest(context), Jsonb(artifact))).fetchone()
+    return {"specification": specifications.public(row, context), "warnings": context["warnings"]}
 
 
 @app.put("/api/documents/{document_id}/findings/{finding_id}/clarifications")
