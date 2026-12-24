@@ -25,7 +25,7 @@
 
 [data-theme="lilac"] a:not([class]),
 [data-theme="lilac"] a:not([class]):visited { color: var(--accent); }
-[data-theme="lilac"] :where(button, input, select, textarea, a, summary):focus-visible { outline-color: var(--lilac-primary); }
+[data-theme="lilac"] :where(button, input, textarea, a, summary):focus-visible { outline-color: var(--lilac-primary); }
 [data-theme="lilac"] :is(input, textarea)::placeholder { color: #a1a9c1; }
 [data-theme="lilac"] .brand { border-color: #4a486c; }
 [data-theme="lilac"] .topbar nav { background: var(--lilac-field); }
