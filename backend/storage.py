@@ -105,6 +105,65 @@ def initialize():
         """)
         db.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS visuals jsonb NOT NULL DEFAULT '[]'::jsonb")
         db.execute("""
+            CREATE TABLE IF NOT EXISTS effect_monitors (
+                id uuid PRIMARY KEY,
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                revision uuid NOT NULL,
+                started_on date NOT NULL,
+                scenario_snapshot jsonb NOT NULL,
+                forecast jsonb NOT NULL,
+                forecast_digest char(64) NOT NULL,
+                actual_implementation_cost numeric(13,2) CHECK (actual_implementation_cost >= 0),
+                note text NOT NULL DEFAULT '',
+                created_at timestamptz NOT NULL DEFAULT now(),
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                UNIQUE (document_id, scenario_key)
+            )
+        """)
+        db.execute("""
+            ALTER TABLE effect_monitors ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'running'
+                CHECK (status IN ('running', 'completed'))
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS effect_months (
+                monitor_id uuid NOT NULL REFERENCES effect_monitors(id),
+                month date NOT NULL CHECK (extract(day FROM month) = 1),
+                revision uuid NOT NULL,
+                inputs jsonb NOT NULL,
+                measurement_note text NOT NULL,
+                deleted_at timestamptz,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (monitor_id, month)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS scenario_priorities (
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                revision uuid NOT NULL,
+                complexity text CHECK (complexity IN ('low', 'medium', 'high')),
+                risk text CHECK (risk IN ('low', 'medium', 'high')),
+                budget numeric(13,2) CHECK (budget >= 0),
+                budget_is_estimate boolean NOT NULL DEFAULT false,
+                note text NOT NULL DEFAULT '',
+                ai_details jsonb,
+                PRIMARY KEY (document_id, scenario_key)
+            )
+        """)
+        db.execute("ALTER TABLE scenario_priorities ADD COLUMN IF NOT EXISTS budget_is_estimate boolean NOT NULL DEFAULT false")
+        db.execute("ALTER TABLE scenario_priorities ADD COLUMN IF NOT EXISTS ai_details jsonb")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS scenario_priority_drafts (
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                id uuid NOT NULL,
+                details jsonb NOT NULL,
+                PRIMARY KEY (document_id, scenario_key)
+            )
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS scenario_specifications (
                 document_id bigint NOT NULL REFERENCES documents(id),
                 scenario_key char(64) NOT NULL,

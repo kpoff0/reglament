@@ -12,6 +12,8 @@ import { LLMSettings } from './llm-settings.jsx';
 import { FindingFeedback } from './finding-feedback.jsx';
 import { Clarifications } from './clarifications.jsx';
 import { Specification } from './specification.jsx';
+import { EffectTracking, EffectsPage } from './effects.jsx';
+import { Priorities } from './priorities.jsx';
 import './style.css';
 
 const sources = {
@@ -368,6 +370,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
   const [issue, setIssue] = useState('');
   const [sending, setSending] = useState(null);
   const [specifying, setSpecifying] = useState(null);
+  const [effectFor, setEffectFor] = useState(null);
   const finding = activeFindings.find((item) => item.id === selected);
   async function reanalyze() {
     setChecking(true); setIssue('');
@@ -419,6 +422,7 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
             <button className="text-button" onClick={() => setSelected(item.id)}>{estimate[item.id] ? 'Открыть расчёт' : 'Оценить экономию'} <ArrowRight size={16} /></button>
             <button className="text-button" onClick={() => setSending(item)}><Send size={16} /> Передать на автоматизацию</button>
             <button className="text-button" onClick={() => setSpecifying(item)}><FileText size={16} /> ТЗ для Codex / Claude</button>
+            <button className="text-button" onClick={() => setEffectFor({ signature: item.signature, title: item.title })}><Zap size={16} /> Фактический эффект</button>
           </div>
           {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} clarification={document.clarifications?.[item.id]} onClarificationSaved={() => api('/documents/' + id).then(refresh)} onSaved={saved} /></div>}
         </article>)}
@@ -435,11 +439,15 @@ function Report({ document, initialFinding, model, diagramModel, backward, refre
     </div>
     {sending && <Handoff documentId={id} finding={sending} onClose={() => setSending(null)} onCreated={onHandoff} />}
     {specifying && <Specification Dialog={Modal} api={api} documentId={id} finding={specifying} onClose={() => setSpecifying(null)} />}
+    <EffectTracking Dialog={Modal} api={api} document={document} selected={effectFor} onClose={() => setEffectFor(null)} />
   </>;
 }
 
 function App() {
-  const [view, setView] = useState('library');
+  const [view, setView] = useState(() => {
+    const requestedView = new URLSearchParams(window.location.search).get('view');
+    return ['effects', 'priorities'].includes(requestedView) ? requestedView : 'library';
+  });
   const [documents, setDocuments] = useState([]);
   const [document, setDocument] = useState(null);
   const [initialFinding, setInitialFinding] = useState(null);
@@ -481,6 +489,8 @@ function App() {
     navigation.current += 1;
     const url = new URL(window.location.href);
     url.searchParams.delete('document');
+    if (['effects', 'priorities'].includes(next)) url.searchParams.set('view', next);
+    else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);
     setView(next); setDocument(null); setLoading(false); setError(''); setResult(null);
     if (next === 'library') reload().catch((issue) => setError(issue.message));
@@ -535,7 +545,7 @@ function App() {
     if (documentIds.has(document?.id)) refreshEstimate(document.id);
   }
 
-  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['llm', 'ИИ и расходы']];
+  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['priorities', 'Приоритеты'], ['effects', 'Фактический эффект'], ['llm', 'ИИ и расходы']];
   return <div className="app">
     <header className="topbar">
       <button className="brand" onClick={() => go('library')} aria-label="Регламент, главная"><ReglamentMark /><span>Регламент</span></button>
@@ -550,6 +560,8 @@ function App() {
           <Report key={document.id} document={document} initialFinding={initialFinding} model={model} diagramModel={diagramModel} backward={() => go(view)} refresh={(report) => { setDocument(active => active?.id === report.id ? report : active); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
           view === 'llm' ? <LLMSettings api={api} onSaved={() => reload().catch((issue) => setError(issue.message))} /> :
           view === 'sources' ? <Sources onImport={importDocuments} busy={busy} /> :
+          view === 'priorities' ? <Priorities Dialog={Modal} api={api} open={open} /> :
+          view === 'effects' ? <EffectsPage Dialog={Modal} api={api} open={open} /> :
           view === 'savings' ? <Savings documents={documents} open={open} /> :
           <Workflow documents={documents} sources={sources} open={open} onUpload={() => setUpload(true)} busy={busy}
             onDemo={() => importDocuments('/import/demo', { method: 'POST' })} />}

@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications
+from . import handoff, implementation, review_notifications, llm, feedback, clarifications, vision, specifications, effects, priorities
 from .analysis import analyze
 from .process_diagrams import build_diagrams, infer_actor
 from .economics import Estimate, calculate
@@ -37,6 +37,7 @@ async def lifespan(app):
 app = FastAPI(title="Регламент", lifespan=lifespan)
 app.include_router(review_notifications.router)
 app.include_router(llm.router)
+app.include_router(priorities.router)
 
 
 @app.middleware("http")
@@ -414,6 +415,95 @@ def estimate(document_id: int, finding_id: int, assumptions: clarifications.Esti
 def specification_context(db, current, finding):
     content = db.execute("SELECT content FROM documents WHERE id = %s", (current["id"],)).fetchone()["content"]
     return specifications.snapshot(current, finding, content)
+
+
+def priority_context(db, document_id, signature):
+    current = document(db, document_id, lock=True)
+    finding = priorities.active_finding(db, document_id, signature, current['report']['findings'])
+    saved = specifications.load(db, document_id, signature)
+    snapshot = specification_context(db, current, finding)
+    spec = specifications.public(saved, snapshot)
+    brief = (spec.get('brief') or {}) if spec and not spec['outdated'] else {}
+    answers = snapshot['answers'] or {}
+    return {
+        'scenario': {key: finding.get(key) for key in ('title', 'excerpt', 'proposal', 'limitations', 'questions')},
+        'answers': answers,
+        'specialist_budget': snapshot['implementation_review']['amount'],
+        'specification_status': 'current' if brief else 'outdated' if spec else 'missing',
+        'specification_revision': spec['revision'] if spec else None,
+        'brief': brief,
+    }
+
+
+@app.post('/api/documents/{document_id}/priorities/{signature}/suggestion')
+def suggest_priority(document_id: int, signature: str):
+    config = llm.selection('priority')
+    if not config:
+        raise HTTPException(409, 'Выберите модель для оценки приоритета на вкладке «ИИ и расходы».')
+    with connect() as db:
+        context = priority_context(db, document_id, signature)
+    try:
+        suggestion = priorities.suggest(context, config, document_id)
+    except llm.LLMError as error:
+        raise HTTPException(502, str(error)) from None
+    with connect() as db:
+        latest = priority_context(db, document_id, signature)
+        if latest != context:
+            raise HTTPException(409, 'Данные сценария изменились во время оценки. Запросите оценку ещё раз.')
+        stamp = priorities.source_stamp(latest['specification_revision'], latest['answers'].get('revision'), latest['specialist_budget'])
+        return priorities.save_draft(db, document_id, signature, suggestion, stamp)
+
+
+@app.get("/api/effects")
+def all_effects(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        ids = db.execute('SELECT DISTINCT document_id FROM effect_monitors ORDER BY document_id DESC').fetchall()
+        result = []
+        for item in ids:
+            current = document(db, item['document_id'])
+            result.extend({**entry, 'document_id': current['id'], 'document_name': current['name']}
+                          for entry in effects.overview(db, current))
+        return result
+
+
+@app.get("/api/documents/{document_id}/effects")
+def get_effects(document_id: int, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    with connect() as db:
+        return effects.overview(db, document(db, document_id, lock=True))
+
+
+@app.get("/api/documents/{document_id}/effects/{signature}")
+def get_effect(document_id: int, signature: str, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    with connect() as db:
+        return effects.view(db, document(db, document_id, lock=True), signature)
+
+
+@app.put("/api/documents/{document_id}/effects/{signature}")
+def save_effect(document_id: int, signature: str, request: effects.Setup):
+    with connect() as db:
+        return effects.save_setup(db, document(db, document_id, lock=True), signature, request)
+
+
+@app.put("/api/documents/{document_id}/effects/{signature}/months/{month}")
+def save_effect_month(document_id: int, signature: str, month: str, request: effects.Measurement):
+    with connect() as db:
+        return effects.save_month(db, document(db, document_id, lock=True), signature, month, request)
+
+
+@app.delete("/api/documents/{document_id}/effects/{signature}/months/{month}")
+def remove_effect_month(document_id: int, signature: str, month: str, request: effects.Revision):
+    with connect() as db:
+        return effects.change_deleted(db, document(db, document_id, lock=True), signature, month, request, True)
+
+
+@app.post("/api/documents/{document_id}/effects/{signature}/months/{month}/restore")
+def restore_effect_month(document_id: int, signature: str, month: str, request: effects.Revision):
+    with connect() as db:
+        return effects.change_deleted(db, document(db, document_id, lock=True), signature, month, request, False)
 
 
 @app.get("/api/documents/{document_id}/findings/{finding_id}/specification")

@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/llm", tags=["LLM"])
 BASE = "https://openrouter.ai/api/v1"
 TASKS = {"analysis": "Анализ регламента", "diagrams": "Схемы AS-IS / TO-BE",
          "clarification": "Ответы и данные для расчёта", "vision": "Фотографии и скриншоты",
-         "specification": "ТЗ для Codex / Claude"}
+         "specification": "ТЗ для Codex / Claude", "priority": "Оценка приоритета"}
 
 
 class LLMError(ValueError):
@@ -79,6 +79,7 @@ def fetch_models(account):
     response.raise_for_status()
     return [{"id": item["id"], "name": item.get("name", item["id"]),
              "context_length": item.get("context_length"), "pricing": item.get("pricing") or {},
+             "created": item.get("created"),
              "supported_parameters": item.get("supported_parameters", []),
              "input_modalities": (item.get("architecture") or {}).get("input_modalities", ["text"])}
             for item in response.json()["data"]
@@ -127,7 +128,9 @@ def selection(task):
     saved = selections()
     if task in saved:
         return saved[task]
-    if task in {"clarification", "vision", "specification"} and saved.get("analysis"):
+    if task == "priority" and saved.get("specification"):
+        return saved["specification"]
+    if task in {"clarification", "vision", "specification", "priority"} and saved.get("analysis"):
         return saved["analysis"]
     # Preserve existing Ollama installations until an explicit task choice is saved.
     if os.getenv("OLLAMA_URL") and os.getenv("OLLAMA_MODEL"):
@@ -184,6 +187,7 @@ class TaskChoices(BaseModel):
     clarification: Choice | None = None
     vision: Choice | None = None
     specification: Choice | None = None
+    priority: Choice | None = None
 
 
 @router.put("/settings")

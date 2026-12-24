@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LoaderCircle, RefreshCw, Save } from 'lucide-react';
+import { ChevronDown, LoaderCircle, RefreshCw, Save, Search } from 'lucide-react';
 
 const usd = (value) => value == null ? 'Нет данных' : new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(Number(value));
 const encode = (choice) => choice ? JSON.stringify({ account_id: choice.account_id, model: choice.model }) : '';
@@ -12,6 +12,7 @@ export function LLMSettings({ api, onSaved }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+  const [targetTask, setTargetTask] = useState('analysis');
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -25,8 +26,8 @@ export function LLMSettings({ api, onSaved }) {
     catch (issue) { setError(issue.message); }
     finally { setBusy(false); }
   }
-  async function save(event) {
-    event.preventDefault(); setSaving(true); setError(''); setNotice('');
+  async function save() {
+    setSaving(true); setError(''); setNotice('');
     try {
       await api('/llm/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(choices) });
       setNotice('Выбор моделей сохранён. Новые задачи будут использовать эти настройки.'); onSaved();
@@ -37,7 +38,8 @@ export function LLMSettings({ api, onSaved }) {
     value: encode({ account_id: account.id, model: model.id }), label: `${account.name} · ${model.name}`, model,
   })));
   if (data?.local_model) allOptions.push({ value: encode({ account_id: 'local', model: data.local_model }), label: 'Локальная · ' + data.local_model });
-  const visible = allOptions.filter((option) => (option.label + option.model?.id).toLowerCase().includes(query.toLowerCase()));
+  allOptions.sort((a, b) => (Number(b.model?.created) || 0) - (Number(a.model?.created) || 0) || a.label.localeCompare(b.label, 'ru'));
+  const visible = allOptions.filter((option) => `${option.label} ${option.model?.id || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
     <div className="page-title"><div><h1>ИИ и расходы</h1><p>Модель для каждой задачи и стоимость её использования.</p></div>
       <button className="button secondary" onClick={reload} disabled={busy || saving}>{busy ? <LoaderCircle size={17} className="spin" /> : <RefreshCw size={17} />} Обновить данные</button></div>
@@ -49,27 +51,44 @@ export function LLMSettings({ api, onSaved }) {
       {!data.accounts.length && <div className="surface llm-panel"><h2>Подключите OpenRouter</h2>
         <p>В файле .env заполните OPENROUTER_API_KEY. Для нескольких ключей используйте OPENROUTER_ACCOUNTS — пример есть в .env.example. Затем перезапустите приложение и обновите данные.</p>
         <p className="muted small">Ключи хранятся на сервере. В браузер передаются названия подключений, модели и показатели расходов.</p></div>}
-      <form className="surface llm-panel" onSubmit={save}>
-        <h2>Модели по задачам</h2>
+      <section className="surface llm-panel llm-model-settings" aria-labelledby="model-settings-heading">
+        <h2 id="model-settings-heading">Модели по задачам</h2>
         <p className="muted small">Анализ применяется к новым документам при импорте и по кнопке «Проверить моделью». Построение схем запускается отдельно в отчёте. Запросы к платным моделям расходуют средства OpenRouter.</p>
-        <label>Поиск модели<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название модели или подключения" /></label>
+        <label className="llm-model-search">Поиск модели<span className="llm-search-control"><Search size={18} aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название модели или подключения" /></span></label>
+        <section className="llm-catalog" aria-labelledby="model-results-heading">
+          <div className="llm-catalog-header"><div><h3 id="model-results-heading">Найденные модели · {visible.length}</h3><p className="muted small">От новых к старым по дате добавления в OpenRouter. Без даты — в конце.</p></div>
+            <label>Выбрать для задачи<span className="llm-model-select"><select value={targetTask} disabled={busy || saving} onChange={(event) => setTargetTask(event.target.value)}>{Object.entries(data.tasks).map(([task, title]) => <option key={task} value={task}>{title}</option>)}</select><ChevronDown size={18} aria-hidden="true" /></span></label></div>
+          <div className="llm-catalog-scroll" role="region" aria-label="Результаты поиска моделей" tabIndex={0} key={query}>
+            {visible.length ? <ul>{visible.map((option) => {
+              const selected = encode(choices[targetTask]) === option.value;
+              const incompatible = targetTask === 'vision' && option.model && !option.model.input_modalities?.includes('image');
+              const created = Number(option.model?.created);
+              return <li key={option.value}><div><strong>{option.label}</strong><span className="muted small">{option.model?.id || data.local_model}</span>
+                <span className="muted small">{created > 0 ? `В каталоге с ${new Date(created * 1000).toLocaleDateString('ru-RU', {timeZone:'UTC'})}` : 'Дата добавления неизвестна'}{incompatible && ' · не поддерживает изображения'}</span></div>
+                <button type="button" className={`button ${selected ? 'primary' : 'secondary'}`} disabled={busy || saving || incompatible || selected} aria-label={`${selected ? 'Выбрана' : 'Выбрать'} ${option.label} для задачи ${data.tasks[targetTask]}`} onClick={() => {
+                  setChoices((previous) => ({...previous, [targetTask]: JSON.parse(option.value)})); setNotice('Модель выбрана для задачи «' + data.tasks[targetTask] + '». Нажмите «Сохранить выбор», чтобы применить.');
+                }}>{selected ? 'Выбрана' : 'Выбрать'}</button></li>;
+            })}</ul> : <p className="muted">Модели не найдены. Попробуйте другое название.</p>}
+          </div>
+          <p className="muted small">Выбор применяется после нажатия «Сохранить выбор». Назначенные модели показаны ниже.</p>
+        </section>
         <div className="llm-task-grid">{Object.entries(data.tasks).map(([task, title]) => {
           const current = encode(choices[task]);
           const eligible = task === 'vision' ? visible.filter((option) => option.model?.input_modalities?.includes('image') || !option.model) : visible;
           const options = eligible.some((option) => option.value === current) ? eligible : [...allOptions.filter((option) => option.value === current), ...eligible];
           const missing = current && !allOptions.some((option) => option.value === current);
           const chosen = allOptions.find((option) => option.value === current)?.model;
-          return <label key={task}>{title}
-            <select value={current} disabled={busy || saving} onChange={(event) => setChoices((previous) => ({ ...previous, [task]: event.target.value ? JSON.parse(event.target.value) : null }))}>
-              <option value="">{task === 'analysis' ? 'Выберите LLM · документы ожидают проверки' : 'Без ИИ · черновик схемы'}</option>
+          return <label className="llm-task-card" key={task}>{title}
+            <span className="llm-model-select"><select value={current} disabled={busy || saving} onChange={(event) => setChoices((previous) => ({ ...previous, [task]: event.target.value ? JSON.parse(event.target.value) : null }))}>
+              <option value="">{task === 'analysis' ? 'Выберите LLM · документы ожидают проверки' : task === 'diagrams' ? 'Без ИИ · черновик схемы' : 'Без ИИ'}</option>
               {missing && <option value={current}>Сохранено: {choices[task].model} · доступность не подтверждена</option>}
               {options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
-            </select>
+            </select><ChevronDown size={18} aria-hidden="true" /></span>
             {chosen && <span className="muted small">Цена каталога за 1 млн токенов: вход {usd(chosen.pricing.prompt == null ? null : Number(chosen.pricing.prompt) * 1e6)}, выход {usd(chosen.pricing.completion == null ? null : Number(chosen.pricing.completion) * 1e6)}. Итоговое списание берётся из ответа API.</span>}
           </label>;
         })}</div>
-        <button className="button primary" disabled={busy || saving || !!data.config_error}>{saving ? <LoaderCircle size={17} className="spin" /> : <Save size={17} />} Сохранить выбор</button>
-      </form>
+        <button type="button" className="button primary" onClick={save} disabled={busy || saving || !!data.config_error}>{saving ? <LoaderCircle size={17} className="spin" /> : <Save size={17} />} Сохранить выбор</button>
+      </section>
       <div className="llm-accounts">{data.accounts.map((account) => <article className="surface llm-panel" key={account.id}>
         <h2>{account.name}</h2><p className="muted small">{account.configured ? `Ключ подключён · доступно моделей: ${account.models.length}` : 'Ключ не заполнен'}</p>
         <dl className="llm-balances"><div><dt>Баланс аккаунта</dt><dd>{usd(account.balance)}</dd></div>

@@ -59,10 +59,12 @@ class LLMTests(TestCase):
 
     def test_catalog_filters_non_text_models(self):
         with patch.dict(os.environ, {"TEST_LLM_KEY": "secret"}), patch("backend.llm.httpx.get", return_value=self.response({"data": [
-            {"id": "text-model", "architecture": {"output_modalities": ["text"]}},
+            {"id": "text-model", "created": 1692901234, "architecture": {"output_modalities": ["text"]}},
             {"id": "image-model", "architecture": {"output_modalities": ["image"]}},
         ]})):
-            self.assertEqual([item["id"] for item in llm.fetch_models(self.account())], ["text-model"])
+            catalog = llm.fetch_models(self.account())
+            self.assertEqual([item["id"] for item in catalog], ["text-model"])
+            self.assertEqual(catalog[0]['created'], 1692901234)
 
     def complete(self, content, usage, finish="stop"):
         response = self.response({"choices": [{"message": {"content": content}, "finish_reason": finish}], "usage": usage})
