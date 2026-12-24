@@ -13,8 +13,9 @@ from psycopg.types.json import Jsonb
 import httpx
 import rarfile
 
-from . import handoff, implementation, review_notifications
+from . import handoff, implementation, review_notifications, llm, feedback
 from .analysis import analyze
+from .process_diagrams import build_diagrams, infer_actor
 from .economics import Estimate, calculate
 from .extract import MAX_FILES, MAX_EXPANDED, ImportError, archive_entries, extract_text, extension, checked_read
 from .sources import SourceError, SourceRequest, limit_for, read_source
@@ -34,6 +35,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Регламент", lifespan=lifespan)
 app.include_router(review_notifications.router)
+app.include_router(llm.router)
 
 
 @app.middleware("http")
@@ -75,7 +77,9 @@ def store_document(name, source, data, results):
             results["duplicates"].append(existing)
             return
     content = extract_text(name, data)
-    report = analyze(content)
+    config = llm.selection("analysis")
+    report = analyze(content, use_model=bool(config), model_config=config,
+                     feedback_examples=feedback.examples(content) if config else [])
     with connect() as db:
         row = db.execute("""
             INSERT INTO documents (fingerprint, name, source, content, report)
@@ -119,7 +123,8 @@ def ingest(name, data, source, results):
 def status():
     with connect() as db:
         db.execute("SELECT 1")
-    return {"database": "postgresql", "model": bool(os.getenv("OLLAMA_URL") and os.getenv("OLLAMA_MODEL"))}
+    return {"database": "postgresql", "model": bool(llm.selection("analysis")),
+            "diagram_model": bool(llm.selection("diagrams"))}
 
 
 @app.get("/api/documents")
@@ -135,6 +140,13 @@ def documents():
                    report->'findings' AS review_findings, estimate AS review_estimates
             FROM documents ORDER BY id DESC
         """).fetchall()
+        excluded = feedback.rejected_keys(db, [row["id"] for row in rows])
+        for row in rows:
+            row["review_findings"] = [item for item in row["review_findings"]
+                                      if implementation.scenario_key(item) not in excluded.get(row["id"], set())]
+            row["findings"] = len(row["review_findings"])
+            row["bottlenecks"] = sum(item["kind"] == "bottleneck" for item in row["review_findings"])
+            row["estimated"] = any(str(item["id"]) in (row["review_estimates"] or {}) for item in row["review_findings"])
         summaries = implementation.board_reviews(db, rows)
     for row in rows:
         del row["review_findings"], row["review_estimates"]
@@ -148,6 +160,10 @@ def document(db, document_id, lock=False):
     if not row:
         raise HTTPException(404, "Документ не найден.")
     row["estimate"] = row["estimate"] or {}
+    row["finding_feedback"] = feedback.for_document(db, row)
+    for node in row["report"].get("process_diagrams", {}).get("nodes", []):
+        # Older saved drafts gain lanes without another paid model call.
+        node["actor"] = infer_actor(node["excerpt"], node.get("actor", ""))
     row["implementation_reviews"] = implementation.reviews_for_document(db, row)
     return row
 
@@ -158,11 +174,60 @@ def get_document(document_id: int):
         return document(db, document_id)
 
 
-def scenario(current, finding_id):
+@app.post("/api/documents/{document_id}/process-diagrams")
+def process_diagrams(document_id: int):
+    with connect() as db:
+        row = db.execute("SELECT content, report FROM documents WHERE id = %s", (document_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Документ не найден.")
+    config = llm.selection("diagrams")
+    draft = build_diagrams(row["content"], row["report"]["findings"], use_model=bool(config),
+                           model_config=config, document_id=document_id)
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        if [implementation.scenario_key(item) for item in current["report"]["findings"]] != [
+                implementation.scenario_key(item) for item in row["report"]["findings"]]:
+            raise HTTPException(409, "Анализ документа изменился. Обновите отчёт и постройте схемы заново.")
+        # Patch only this key so saved calculations and concurrent report data survive.
+        db.execute("UPDATE documents SET report = jsonb_set(report, '{process_diagrams}', %s) WHERE id = %s",
+                   (Jsonb(draft), document_id))
+        return document(db, document_id)
+
+
+def scenario(current, finding_id, allow_rejected=False):
     match = next((item for item in current["report"]["findings"] if item["id"] == finding_id), None)
     if match is None:
         raise HTTPException(404, "Сценарий не найден.")
+    if not allow_rejected and current.get("finding_feedback", {}).get(str(finding_id), {}).get("decision") == "rejected":
+        raise HTTPException(409, "Сценарий исключён. Сначала верните его в работу.")
     return match
+
+
+@app.put("/api/documents/{document_id}/findings/{finding_id}/feedback")
+def save_finding_feedback(document_id: int, finding_id: int, answer: feedback.FeedbackRequest):
+    with connect() as db:
+        current = document(db, document_id, lock=True)
+        finding = scenario(current, finding_id, allow_rejected=True)
+        signature = implementation.scenario_key(finding)
+        if signature != answer.signature:
+            raise HTTPException(409, "Сценарий изменился после анализа. Обновите отчёт и проверьте действие ещё раз.")
+        db.execute("""INSERT INTO finding_feedback (document_id, scenario_key, decision, reason, snapshot)
+            VALUES (%s, %s, %s, %s, %s) ON CONFLICT (document_id, scenario_key) DO UPDATE
+            SET decision = EXCLUDED.decision, reason = EXCLUDED.reason, snapshot = EXCLUDED.snapshot, updated_at = now()""",
+            (document_id, signature, answer.decision, answer.reason, Jsonb(finding)))
+        return document(db, document_id)
+
+
+@app.put("/api/documents/{document_id}/feedback/{signature}/restore")
+def restore_historical_feedback(document_id: int, signature: str):
+    with connect() as db:
+        document(db, document_id, lock=True)
+        row = db.execute("""UPDATE finding_feedback SET decision = 'accepted', updated_at = now()
+                            WHERE document_id = %s AND scenario_key = %s RETURNING scenario_key""",
+                         (document_id, signature)).fetchone()
+        if not row:
+            raise HTTPException(404, "Отзыв не найден.")
+        return document(db, document_id)
 
 
 @app.get("/api/documents/{document_id}/findings/{finding_id}/handoff")
@@ -254,13 +319,17 @@ def import_source(request: SourceRequest):
 
 @app.post("/api/documents/{document_id}/reanalyze")
 def reanalyze(document_id: int):
-    if not (os.getenv("OLLAMA_URL") and os.getenv("OLLAMA_MODEL")):
-        raise HTTPException(409, "Локальная модель не настроена.")
+    config = llm.selection("analysis")
+    if not config:
+        raise HTTPException(409, "Выберите модель для анализа на вкладке «ИИ и расходы».")
     with connect() as db:
         row = db.execute("SELECT content FROM documents WHERE id = %s", (document_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Документ не найден.")
-    report = analyze(row["content"], use_model=True)
+    report = analyze(row["content"], use_model=True, model_config=config, document_id=document_id,
+                     feedback_examples=feedback.examples(row["content"], document_id))
+    if report["mode"] != "llm":
+        raise HTTPException(502, (report["note"] or "LLM не завершила анализ.") + " Предыдущий отчёт и расчёты сохранены.")
     with connect() as db:
         previous = document(db, document_id, lock=True)
         old_ids = {(f["title"], f["excerpt"]): str(f["id"]) for f in previous["report"]["findings"]}

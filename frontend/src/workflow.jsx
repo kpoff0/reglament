@@ -30,6 +30,7 @@ function WorkflowCard({ doc, source, onOpen }) {
 
   return <article className="workflow-card">
     <span className="workflow-source">{source}</span>
+    <span className="workflow-analysis-state">{{ llm: 'Проверено LLM', pending: 'Ожидает LLM', partial: 'Проверено частично', failed: 'LLM не завершила анализ' }[doc.mode] || 'Требуется проверка LLM'}</span>
     <h3><button onClick={() => onOpen(doc.id, review?.finding_id)}>
       <span>{doc.name}</span><ArrowUpRight size={17} aria-hidden="true" />
     </button></h3>

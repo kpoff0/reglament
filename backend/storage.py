@@ -37,6 +37,28 @@ def connect():
 def initialize():
     with connect() as db:
         db.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                name text PRIMARY KEY,
+                value jsonb NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS llm_usage (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                account_id text NOT NULL,
+                model text NOT NULL,
+                task text NOT NULL,
+                document_id bigint,
+                prompt_tokens integer,
+                completion_tokens integer,
+                cost numeric(18, 10),
+                status text NOT NULL,
+                duration_ms integer NOT NULL
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS llm_usage_created_idx ON llm_usage (created_at)")
+        db.execute("""
             CREATE TABLE IF NOT EXISTS documents (
                 id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 fingerprint char(64) NOT NULL UNIQUE,
@@ -56,6 +78,17 @@ def initialize():
                 payload jsonb NOT NULL,
                 delivery jsonb NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT now()
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS finding_feedback (
+                document_id bigint NOT NULL REFERENCES documents(id),
+                scenario_key char(64) NOT NULL,
+                decision text NOT NULL CHECK (decision IN ('rejected', 'accepted')),
+                reason text NOT NULL DEFAULT '',
+                snapshot jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (document_id, scenario_key)
             )
         """)
         db.execute("""

@@ -7,6 +7,9 @@ import {
 } from 'lucide-react';
 import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
 import { ReglamentMark, Workflow } from './workflow.jsx';
+import { ProcessDiagrams } from './process-diagrams.jsx';
+import { LLMSettings } from './llm-settings.jsx';
+import { FindingFeedback } from './finding-feedback.jsx';
 import './style.css';
 
 const sources = {
@@ -331,9 +334,13 @@ function Handoff({ documentId, finding, onClose, onCreated }) {
   </Modal>;
 }
 
-function Report({ document, initialFinding, model, backward, refresh, saved, onHandoff }) {
+function Report({ document, initialFinding, model, diagramModel, backward, refresh, saved, onHandoff }) {
   const { id, name, source, report, estimate } = document;
   const reviews = document.implementation_reviews || {};
+  const feedback = document.finding_feedback || {};
+  const activeFindings = report.findings.filter((item) => feedback[item.id]?.decision !== 'rejected');
+  const rejectedFindings = report.findings.filter((item) => feedback[item.id]?.decision === 'rejected');
+  const historicalFeedback = (document.feedback_history || []).filter((item) => item.decision === 'rejected' && !report.findings.some((finding) => finding.signature === item.scenario_key));
   const [selected, setSelected] = useState(initialFinding);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 710px)').matches);
   useEffect(() => {
@@ -343,9 +350,10 @@ function Report({ document, initialFinding, model, backward, refresh, saved, onH
     return () => query.removeEventListener('change', watch);
   }, []);
   const [checking, setChecking] = useState(false);
+  const [diagramBusy, setDiagramBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const [sending, setSending] = useState(null);
-  const finding = report.findings.find((item) => item.id === selected);
+  const finding = activeFindings.find((item) => item.id === selected);
   async function reanalyze() {
     setChecking(true); setIssue('');
     try { refresh(await api('/documents/' + id + '/reanalyze', { method: 'POST' })); setSelected(null); }
@@ -354,18 +362,28 @@ function Report({ document, initialFinding, model, backward, refresh, saved, onH
   }
   return <>
     <button className="back" onClick={backward}><ArrowLeft size={17} /> Назад к списку</button>
-    <div className="page-title report-title"><div><h1>{name}</h1><p>{sources[source]} · {report.mode === 'hybrid' ? 'Правила и локальная модель' : 'Анализ по правилам'}</p></div>
-      {model && <button className="button secondary" onClick={reanalyze} disabled={checking}>{checking ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Проверить моделью</button>}</div>
+    <div className="page-title report-title"><div><h1>{name}</h1><p>{sources[source]} · {{ llm: 'Смысловой анализ LLM', pending: 'Ожидает проверки LLM', partial: 'LLM проверила часть документа', failed: 'Анализ LLM не завершён' }[report.mode] || 'Предыдущий анализ — требуется проверка LLM'}</p></div>
+      {model && <button className="button secondary" onClick={reanalyze} disabled={checking || diagramBusy}>{checking ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />} Проверить моделью</button>}</div>
     {issue && <p className="form-error" role="alert">{issue}</p>}
     {report.note && <p className="note">{report.note}</p>}
-    {report.mode === 'hybrid' && report.model_examined < report.examined && <p className="note">Модель проверила первые {format.format(report.model_examined)} символов. Правила применены ко всему извлечённому тексту.</p>}
+    {['rules', 'hybrid'].includes(report.mode) && <p className="note">Это ранее сохранённый результат. Для смысловой проверки и оценки полезности автоматизаций выберите LLM во вкладке «ИИ и расходы» и нажмите «Проверить моделью».</p>}
+    {report.analysis_version === 2 && <p className="muted small">Проверено {format.format(report.model_examined)} из {format.format(report.examined)} символов · фрагментов {report.chunks_completed} из {report.chunks_total}{report.model_name && ' · ' + report.model_name}{report.feedback_examples_used > 0 && ' · учтено примеров обратной связи: ' + report.feedback_examples_used}</p>}
+    {report.uncertainties?.length > 0 && <details className="report-uncertainties"><summary>Что нужно уточнить в регламенте</summary><ul>{report.uncertainties.map((text, index) => <li key={index}>{text}</li>)}</ul></details>}
+    <ProcessDiagrams key={id} documentId={id} report={{ ...report, findings: activeFindings }} model={diagramModel} api={api} refresh={refresh} disabled={checking} onBusyChange={setDiagramBusy}
+      onFinding={(findingId) => { setSelected(findingId); window.document.getElementById('finding-' + findingId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} />
     <div className="report-layout">
-      <section className="findings"><div className="library-title findings-head"><h2>Сценарии автоматизации</h2><span className="counter">{report.findings.length}</span></div>
-        {report.findings.length === 0 && <div className="surface empty"><h3>Совпадений не найдено</h3><p>В извлечённом тексте правила не выявили признаков рутинных операций или узких мест.</p></div>}
-        {report.findings.map((item) => <article className={'surface finding ' + (selected === item.id ? 'active' : '')} key={item.id}>
-          <div className="finding-meta"><span className={'pill ' + (item.kind === 'bottleneck' ? 'amber' : 'green')}>{item.kind === 'bottleneck' ? 'Узкое место' : 'Рутинная операция'}</span>{estimate[item.id] && <span className="saved"><Check size={14} /> Расчёт сохранён</span>}</div>
+      <section className="findings"><div className="library-title findings-head"><h2>Сценарии автоматизации</h2><span className="counter">{activeFindings.length}</span></div>
+        {activeFindings.length === 0 && <div className="surface empty"><h3>{report.mode === 'llm' ? 'Активных сценариев нет' : 'Проверка LLM ещё не завершена'}</h3><p>{report.mode === 'llm' ? rejectedFindings.length ? 'Предложения исключены пользователем. Их можно вернуть ниже.' : 'LLM не нашла обоснованных возможностей автоматизации. Это не гарантирует отсутствия проблем в процессе.' : 'Здесь появятся предложения после смысловой проверки документа.'}</p></div>}
+        {activeFindings.map((item) => <article id={'finding-' + item.id} className={'surface finding ' + (selected === item.id ? 'active' : '')} key={item.id}>
+          <div className="finding-head-row"><div className="finding-meta"><span className={'pill ' + (item.kind === 'bottleneck' ? 'amber' : 'green')}>{item.kind === 'bottleneck' ? 'Узкое место' : 'Рутинная операция'}</span>{estimate[item.id] && <span className="saved"><Check size={14} /> Расчёт сохранён</span>}</div>
+            <FindingFeedback api={api} documentId={id} finding={item} saved={feedback[item.id]} onSaved={(current) => { setSelected(null); refresh(current); }} /></div>
           <h3>{item.title}</h3><blockquote>«{item.excerpt}»</blockquote>
           <p>{item.risk}</p><p><strong>Сценарий.</strong> {item.proposal}</p>
+          {item.economic_reason && <div className="finding-business-case"><span className={'pill ' + (item.value_status === 'needs_data' ? 'amber' : 'green')}>{item.value_status === 'needs_data' ? 'Эффект нужно уточнить' : 'Есть основания ожидать пользу'}</span>
+            <p><strong>Зачем автоматизировать.</strong> {item.economic_reason}</p>
+            <p><strong>Гипотеза времени — требует проверки.</strong> {item.time_assumption}</p>
+            {item.questions?.length > 0 && <details><summary>Что уточнить до расчёта</summary><ul>{item.questions.map((question, index) => <li key={index}>{question}</li>)}</ul></details>}
+          </div>}
           {reviews[item.id] && <p><strong>Стоимость внедрения.</strong> {reviews[item.id].amount != null
             ? format.format(Number(reviews[item.id].amount)) + ' ₽ · оценка специалиста'
             : 'Ожидает оценки специалиста'}
@@ -377,6 +395,14 @@ function Report({ document, initialFinding, model, backward, refresh, saved, onH
           </div>
           {mobile && selected === item.id && <div className="mobile-calculator"><Calculator key={item.id} documentId={id} finding={item} saved={estimate[item.id]} review={reviews[item.id]} onSaved={saved} /></div>}
         </article>)}
+        {rejectedFindings.length > 0 && <details className="surface rejected-findings"><summary>Исключённые сценарии · {rejectedFindings.length}</summary>
+          {rejectedFindings.map((item) => <article key={item.id}><h3>{item.title}</h3><p>{feedback[item.id].reason || 'Причина не указана'}</p>
+            <FindingFeedback api={api} documentId={id} finding={item} saved={feedback[item.id]} onSaved={refresh} /></article>)}
+        </details>}
+        {historicalFeedback.length > 0 && <details className="surface rejected-findings"><summary>Отказы из предыдущих анализов · {historicalFeedback.length}</summary>
+          {historicalFeedback.map((item) => <article key={item.scenario_key}><h3>{item.snapshot.title}</h3><p>{item.reason || 'Причина не указана'}</p>
+            <FindingFeedback api={api} documentId={id} finding={{ ...item.snapshot, signature: item.scenario_key }} saved={item} historical onSaved={refresh} /></article>)}
+        </details>}
       </section>
       {!mobile && <aside className="desktop-calculator">{finding ? <Calculator key={finding.id} documentId={id} finding={finding} saved={estimate[finding.id]} review={reviews[finding.id]} onSaved={saved} /> : <div className="surface estimate-empty"><span className="tile-icon blue"><Zap size={19} /></span><h2>Потенциальная экономия</h2><p>Выберите сценарий, чтобы рассчитать высвобожденное время и денежный эффект.</p></div>}</aside>}
     </div>
@@ -394,6 +420,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(null);
   const [model, setModel] = useState(false);
+  const [diagramModel, setDiagramModel] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const navigation = useRef(0);
@@ -405,7 +432,7 @@ function App() {
     try {
       const [list, status] = await Promise.all([api('/documents'), api('/status')]);
       if (version === listVersion.current) {
-        setDocuments(list); setConnected(true); setModel(status.model);
+        setDocuments(list); setConnected(true); setModel(status.model); setDiagramModel(status.diagram_model);
       }
     } catch (issue) {
       if (version === listVersion.current) {
@@ -474,7 +501,7 @@ function App() {
     if (documentIds.has(document?.id)) refreshEstimate(document.id);
   }
 
-  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия']];
+  const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['llm', 'ИИ и расходы']];
   return <div className="app">
     <header className="topbar">
       <button className="brand" onClick={() => go('library')} aria-label="Регламент, главная"><ReglamentMark /><span>Регламент</span></button>
@@ -486,7 +513,8 @@ function App() {
         {error && <div className="notice warning" role="alert"><CircleHelp size={20} /><div>{error}</div><button className="icon-btn" onClick={() => setError('')} aria-label="Скрыть ошибку"><X size={18} /></button></div>}
         <Notice result={result} onClose={() => setResult(null)} />
         {loading ? <div className="loading" role="status"><LoaderCircle className="spin" size={25} /> Загружаем данные</div> : document ?
-          <Report key={document.id} document={document} initialFinding={initialFinding} model={model} backward={() => go(view)} refresh={(report) => { setDocument(report); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
+          <Report key={document.id} document={document} initialFinding={initialFinding} model={model} diagramModel={diagramModel} backward={() => go(view)} refresh={(report) => { setDocument(active => active?.id === report.id ? report : active); reload().catch((issue) => setError(issue.message)); }} saved={saved} onHandoff={(id) => reviewsChanged(new Set([id]))} /> :
+          view === 'llm' ? <LLMSettings api={api} onSaved={() => reload().catch((issue) => setError(issue.message))} /> :
           view === 'sources' ? <Sources onImport={importDocuments} busy={busy} /> :
           view === 'savings' ? <Savings documents={documents} open={open} /> :
           <Workflow documents={documents} sources={sources} open={open} onUpload={() => setUpload(true)} busy={busy}
