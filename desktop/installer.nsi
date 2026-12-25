@@ -88,20 +88,29 @@ Function .onVerifyInstDir
     valid:
 FunctionEnd
 
-Function RequireClosedApp
-    System::Call 'kernel32::OpenMutexW(i 0x00100000, i 0, w "Local\Reglatrix.Desktop") p.r0'
-    ${If} $0 != 0
-        System::Call 'kernel32::CloseHandle(p r0)'
-        MessageBox MB_ICONEXCLAMATION "Закройте окно Reglatrix перед продолжением." /SD IDOK
-        Abort
+!macro RequireClosedApp Action
+    ${If} ${FileExists} "$INSTDIR\Reglatrix.exe"
+        ; Windows protects a running executable from writes regardless of its data profile.
+        System::Call 'kernel32::CreateFileW(w "$INSTDIR\Reglatrix.exe", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p.r0 ?e'
+        Pop $1
+        ${If} $0 == -1
+            ${If} $1 == 32
+            ${OrIf} $1 == 33
+                MessageBox MB_ICONEXCLAMATION "Закройте окно Reglatrix перед ${Action}." /SD IDOK
+            ${Else}
+                MessageBox MB_ICONSTOP "Нет доступа к файлу Reglatrix.exe в папке установки (код $1)." /SD IDOK
+            ${EndIf}
+            SetErrorLevel 2
+            Abort
+        ${Else}
+            System::Call 'kernel32::CloseHandle(p r0)'
+        ${EndIf}
     ${EndIf}
-FunctionEnd
+!macroend
 
 Section "Reglatrix"
     Call .onVerifyInstDir
-    ${If} $isolated == "0"
-        Call RequireClosedApp
-    ${EndIf}
+    !insertmacro RequireClosedApp "установкой"
     SetRegView 32
     ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
     ${If} $0 == ""
@@ -139,12 +148,7 @@ Section "Reglatrix"
 SectionEnd
 
 Section Uninstall
-    System::Call 'kernel32::OpenMutexW(i 0x00100000, i 0, w "Local\Reglatrix.Desktop") p.r0'
-    ${If} $0 != 0
-        System::Call 'kernel32::CloseHandle(p r0)'
-        MessageBox MB_ICONEXCLAMATION "Закройте окно Reglatrix перед удалением." /SD IDOK
-        Abort
-    ${EndIf}
+    !insertmacro RequireClosedApp "удалением"
     ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Reglatrix" "InstallLocation"
     ${If} $0 == $INSTDIR
         Delete "$DESKTOP\Reglatrix.lnk"
