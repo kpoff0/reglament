@@ -4,18 +4,20 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 
 ![Reglatrix showing a synthetic procedure on the work board](docs/screenshots/00-workflow.jpg)
 
-[Try the interactive demo](https://reglament-portfolio-demo.wigglyferry.chatgpt.site) using a built-in sample or a training TXT/MD file. The demo uses rule-based analysis and includes prebuilt process diagrams and a sample implementation brief. [OpenRouter model comparison](docs/llm-benchmark-2026-12.md) covers three models and includes measured quality, time, and costs.
+[Try the interactive demo](https://reglament-portfolio-demo.wigglyferry.chatgpt.site) using a built-in sample or a training TXT/MD file. The demo uses rule-based analysis and includes prebuilt process diagrams and a sample implementation brief. [OpenRouter model comparison](docs/llm-benchmark-2026-12.md) · [Balanced profile by task](docs/llm-balanced-profile-2026-12.md)
 
 ## What you can do
 
 - Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read embedded screenshots and scanned pages.
-- Review automation suggestions and their source passages, edit AS-IS and TO-BE diagrams, and export diagrams as BPMN.
+- Review automation suggestions and their source passages. Expand AS-IS and TO-BE diagrams, highlight connections by selecting a step, edit routes, and export diagrams as BPMN.
 - Answer questions about the workflow, confirm inputs, calculate monthly savings, and compare candidates by benefit, complexity, risk, and payback.
 - Draft a Markdown implementation brief for Codex or Claude Code. Review the technology recommendation, alternatives, development complexity, support estimate, and integration contracts.
 - Record actual results after implementation and compare them with the saved forecast.
 - Compare LLMs on labeled synthetic procedures. Review request failures and cost charts, and set an in-app alert for a rolling 24-hour spending threshold.
 
 ## Get started
+
+For a standalone Windows x64 window, download the installer from **Assets** and launch Reglatrix from the Start menu. Open **Данные → Настройки OpenRouter (.env)** to enter your own key, then restart from the same menu. [Windows desktop release](https://github.com/kpoff0/reglatrix/releases/tag/v1.1.0)
 
 Use Docker Compose, or follow the Windows x64 setup with Git and Node.js 24 LTS. [Windows instructions](README.md#windows-x64)
 

@@ -106,6 +106,83 @@ class ProcessGraphTests(TestCase):
             result = process_graph.model_flow(draft, [], {}, 1, "as-is")
         self.assertEqual((result["nodes"][1]["title"], result["nodes"][1]["actor"]), (node["title"], node["actor"]))
 
+    def test_repairs_duplicate_outcome_and_exports_llm_review_with_return(self):
+        nodes = [
+            {"id": "step-1", "title": "Подготовить заявку", "actor": "Координатор", "finding_ids": []},
+            {"id": "step-2", "title": "Взять заявку в работу", "actor": "Инженер", "finding_ids": []},
+        ]
+        draft = {"nodes": nodes}
+        good = process_graph.sequence(nodes)
+        good["nodes"][2:2] = [
+            {"id": "review", "title": "Проверка LLM: обязательные поля", "actor": process_graph.LLM_REVIEW_ACTOR},
+            {"id": "check", "title": "Все поля заполнены?", "actor": process_graph.LLM_REVIEW_ACTOR, "kind": "decision"},
+        ]
+        good["edges"][1:2] = [
+            {"source": "step-1", "target": "review"},
+            {"source": "review", "target": "check"},
+            {"source": "check", "target": "step-1", "label": "Нужна доработка"},
+            {"source": "check", "target": "step-2", "label": "Проверка пройдена"},
+        ]
+        valid = process_graph.Graph.model_validate(good)
+        duplicate = valid.model_copy(deep=True)
+        duplicate.edges[3].target = "step-2"
+        with patch.object(llm, "complete", side_effect=[duplicate, valid]) as complete:
+            result = process_graph.model_flow(draft, [], {}, 1, "to-be", "Заявка должна содержать номер и дату.")
+        self.assertEqual(complete.call_count, 2)
+        repair = json.loads(complete.call_args.args[3][-1]["content"])
+        self.assertIn("check и step-2", repair["validation_error"])
+        self.assertEqual(repair["previous_graph"], duplicate.model_dump())
+        self.assertEqual(result, valid.model_dump())
+        xml = ET.fromstring(process_graph.export_bpmn(valid, "Проверка заявки"))
+        ns = {"b": process_graph.BPMN}
+        self.assertEqual(xml.find(".//b:exclusiveGateway", ns).get("id"), "Node_check")
+        self.assertEqual(
+            {flow.attrib["name"]: flow.attrib["targetRef"] for flow in xml.findall(".//b:sequenceFlow", ns)
+             if flow.attrib["sourceRef"] == "Node_check"},
+            {"Нужна доработка": "Node_step-1", "Проверка пройдена": "Node_step-2"},
+        )
+
+    def test_as_is_repairs_single_exit_gateway_from_model(self):
+        node = {"id": "step-1", "title": "Обработать заявку", "actor": "Сотрудник", "finding_ids": []}
+        sequential = process_graph.Graph.model_validate(process_graph.sequence([node]))
+        invalid = sequential.model_copy(deep=True)
+        invalid.nodes[1].kind = "parallel"
+        with patch.object(llm, "complete", side_effect=[invalid, sequential]) as complete:
+            process_graph.model_flow({"nodes": [node]}, [], {}, 1, "as-is")
+        repair = json.loads(complete.call_args.args[3][-1]["content"])
+        self.assertIn("только один вход и один выход", repair["validation_error"])
+
+    def test_missing_data_returns_to_a_separate_clarification_then_rechecks(self):
+        source = {"id": "step-1", "title": "Подготовить обращение", "actor": "Дежурный"}
+        graph = process_graph.Graph(nodes=[
+            {"id": "start", "title": "Начало", "actor": "Дежурный", "kind": "start"},
+            {**source, "base_id": source["id"]},
+            {"id": "review", "title": "Проверка LLM", "actor": process_graph.LLM_REVIEW_ACTOR},
+            {"id": "ready", "title": "Данных достаточно?", "actor": process_graph.LLM_REVIEW_ACTOR, "kind": "decision"},
+            {"id": "clarify", "title": "Уточнить номер заказа и причину обращения", "actor": "Дежурный"},
+            {"id": "end", "title": "Дальнейшая обработка", "actor": "Дежурный", "kind": "end"},
+        ], edges=[
+            {"source": "start", "target": "step-1"},
+            {"source": "step-1", "target": "review"},
+            {"source": "review", "target": "ready"},
+            {"source": "ready", "target": "clarify", "label": "Не хватает данных"},
+            {"source": "clarify", "target": "review"},
+            {"source": "ready", "target": "end", "label": "Данных достаточно"},
+        ])
+        base = {source["id"]: source}
+        self.assertEqual(process_graph.checked_flow(graph, base, "to-be"), graph.model_dump())
+        graph.edges[3].target = "step-1"
+        del graph.edges[4]
+        del graph.nodes[4]
+        with self.assertRaisesRegex(ValueError, "отдельную операцию уточнения"):
+            process_graph.checked_flow(graph, base, "to-be")
+
+    def test_diagram_repair_does_not_retry_budget_errors(self):
+        with patch.object(llm, "complete", side_effect=llm.BudgetError("Лимит расходов")) as complete:
+            with self.assertRaises(llm.BudgetError):
+                process_graph.model_flow({"nodes": []}, [], {}, 1, "to-be")
+        complete.assert_called_once()
+
     def test_xml_control_characters_are_rejected_on_save(self):
         graph = process_graph.Graph.model_validate(process_graph.sequence([]))
         graph.nodes[0].title = "Начало\x01"

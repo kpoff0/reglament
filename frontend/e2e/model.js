@@ -3,7 +3,8 @@ import { once } from 'node:events';
 
 export const documentName = 'Учебный регламент обработки заявок.txt';
 export const excerpt = 'Координатор вручную переносит номер заявки и код материала из письма в журнал.';
-export const documentText = `Учебный регламент обработки заявок\n\n${excerpt}\nНеоднозначные заявки проверяет координатор.`;
+const handoff = 'Инженер принимает проверенную заявку в работу.';
+export const documentText = `Учебный регламент обработки заявок\n\n${excerpt}\nНеоднозначные заявки проверяет координатор.\n${handoff}`;
 export const scenario = 'Перенос заявок из писем в журнал';
 export const question = 'Сколько заявок поступает за месяц?';
 export const answer = '180 заявок в месяц';
@@ -56,7 +57,30 @@ const completions = {
     risks: [], assumptions: [], open_questions: ['Как передавать исходное письмо обработчику?'],
   },
   QualityReview: { issues: [] },
+  ModelProcess: { steps: [
+    { title: 'Внести поля в журнал', actor: 'Координатор', excerpt },
+    { title: 'Принять заявку в работу', actor: 'Инженер', excerpt: handoff },
+  ] },
+  Graph: diagram,
 };
+
+function diagram(messages) {
+  const { variant, default_flow: flow } = JSON.parse(messages[1].content);
+  if (variant === 'as-is') return flow;
+  const actor = 'LLM (проект)';
+  const source = flow.nodes[1];
+  Object.assign(source, { title: 'Внести поля в журнал', actor: 'Координатор' });
+  flow.nodes.splice(2, 0,
+    { id: 'review', title: 'Проверка LLM: номер заявки и код', actor, kind: 'task' },
+    { id: 'decision', title: 'Оба поля заполнены?', actor, kind: 'decision' });
+  const repaired = messages.some((message) => message.content.includes('"validation_error"'));
+  flow.edges.splice(1, 1,
+    { source: source.id, target: 'review' },
+    { source: 'review', target: 'decision' },
+    { source: 'decision', target: repaired ? source.id : 'step-2', label: 'Нужна доработка' },
+    { source: 'decision', target: 'step-2', label: 'Проверка пройдена' });
+  return flow;
+}
 
 export async function startModel() {
   const calls = [];
@@ -94,7 +118,8 @@ export async function startModel() {
         nextFailure = 0;
         return json(response, { error: { message: 'synthetic-private-provider-response' } }, status);
       }
-      const content = JSON.stringify(completions[format.title]);
+      const completion = completions[format.title];
+      const content = JSON.stringify(typeof completion === 'function' ? completion(body.messages) : completion);
       if (router) return json(response, {
         choices: [{ message: { content }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 100, completion_tokens: 80, cost: 0.015 },

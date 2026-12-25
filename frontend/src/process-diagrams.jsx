@@ -1,7 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Download, GitCompareArrows, LoaderCircle, Pencil, Settings2, X } from 'lucide-react';
+import { Bot, Download, GitCompareArrows, LoaderCircle, Maximize2, Minimize2, Pencil, Settings2, X } from 'lucide-react';
 import { processLayout } from './process-layout.js';
 import { ProcessEditor, flowKinds } from './process-editor.jsx';
+
+const LLM_REVIEW_ACTOR = 'LLM (проект)';
+
+function isLlmReview(node) {
+  return node.kind === 'task' && node.actor === LLM_REVIEW_ACTOR;
+}
 
 function actionLabel(node) {
   const label = node.label.toLocaleLowerCase('ru').startsWith(node.actor.toLocaleLowerCase('ru') + ' ')
@@ -19,30 +25,55 @@ function DiagramCanvas({ nodes, edges, kind, selected, onSelect }) {
     return () => observer.disconnect();
   }, []);
   const layout = processLayout(nodes, size.width, size.height, edges);
+  const narrowPadding = layout.nodeHeight < 72 || layout.fontSize < 11;
+  const labelSpace = layout.nodeHeight - (narrowPadding ? 26 : 32);
+  const visibleLines = Math.max(1, Math.min(4, Math.floor(labelSpace / (layout.fontSize * 1.25))));
+  const isConnected = (edge) => edge.source === selected || edge.target === selected;
+  const connections = [...layout.routed].sort((a, b) => Number(isConnected(a)) - Number(isConnected(b)));
   return <div className="process-diagram-pane">
-    <div className="process-pane-heading"><strong>{kind === 'as-is' ? 'AS-IS · Текущий процесс' : 'TO-BE · Предлагаемый процесс'}</strong><span>Участников: {layout.actors.length} · действий: {nodes.length}</span></div>
+    <div className="process-pane-heading">
+      <strong>{kind === 'as-is' ? 'AS-IS · Текущий процесс' : 'TO-BE · Предлагаемый процесс'}</strong>
+      {layout.routed.some((edge) => edge.returning) && <span className="process-return-caption"><i aria-hidden="true" /> Возврат к предыдущему шагу</span>}
+      <span>Участников: {layout.actors.length} · действий: {nodes.length}</span>
+    </div>
     <div ref={viewport} className="process-viewport" role="region" aria-label={`${kind === 'as-is' ? 'AS-IS' : 'TO-BE'}: вся схема в окне без прокрутки`}>
       <div className="process-scaled-surface" style={{ width: layout.width, height: layout.height }}>
         <div className="process-canvas" style={{ width: layout.width, height: layout.height }}>
-          {layout.lanes.map((lane) => <div className={'process-lane ' + (lane.actor === 'Автоматизация (проект)' ? 'proposed-lane' : '')} key={lane.actor}
+          {layout.lanes.map((lane) => <div className={`process-lane ${lane.actor === LLM_REVIEW_ACTOR ? 'llm-review-lane' : ''} ${lane.actor === 'Автоматизация (проект)' ? 'proposed-lane' : ''}`} key={lane.actor}
             style={{ top: lane.top, height: lane.height, width: layout.width }}>
             <div className="process-lane-label" style={{ width: layout.labelWidth }}>{lane.actor}</div>
           </div>)}
-          <svg className="process-edges" width={layout.width} height={layout.height} aria-hidden="true">
-            <defs><marker id={arrowId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M 0 0 L 8 4 L 0 8 z" fill="var(--flow-line, #687b91)" /></marker></defs>
+          <svg className={`process-edges ${selected ? 'process-edges-focused' : ''}`} width={layout.width} height={layout.height} aria-hidden="true">
+            <defs>
+              {[['', 'var(--flow-line)'], ['-active', 'var(--flow-active)'], ['-return', 'var(--flow-return)']].map(([suffix, color]) =>
+                <marker key={suffix} id={arrowId + suffix} markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto">
+                  <path d="M 0 0 L 12 6 L 0 12 z" fill={color} />
+                </marker>)}
+            </defs>
             {layout.links.map((path, index) => <path key={index} d={path} fill="none" stroke="var(--flow-line, #687b91)" strokeWidth="1.7" strokeLinejoin="round" markerEnd={`url(#${arrowId})`} />)}
-            {layout.routed.map((edge) => <g key={`${edge.source}:${edge.target}`}><path d={edge.d} fill="none" stroke="var(--flow-line, #687b91)" strokeWidth="1.7" markerEnd={`url(#${arrowId})`} />
-              {edge.label && <text x={edge.x} y={edge.y} textAnchor="middle" className="process-edge-label">{edge.label.length > 23 ? edge.label.slice(0, 22) + '…' : edge.label}</text>}</g>)}
+            {connections.map((edge) => {
+              const active = isConnected(edge);
+              const color = edge.returning ? 'return' : active ? 'active' : 'line';
+              const marker = color === 'line' ? arrowId : `${arrowId}-${color}`;
+              return <g key={`${edge.source}:${edge.target}`} className={`process-route ${edge.returning ? 'process-return-edge' : ''} ${active ? 'process-route-active' : ''}`}>
+                <path d={edge.d} fill="none" stroke={`var(--flow-${color})`} strokeWidth={active ? 2.8 : 2.2}
+                  strokeLinejoin="round" strokeDasharray={edge.returning ? '5 4' : undefined} markerEnd={`url(#${marker})`} />
+              </g>;
+            })}
+            {connections.filter((edge) => edge.label && (!selected || isConnected(edge))).map((edge) =>
+              <text key={`${edge.source}:${edge.target}`} x={edge.x} y={Math.max(11, edge.y)} textAnchor="middle" className="process-edge-label">
+                {edge.label.length > 27 ? edge.label.slice(0, 26) + '…' : edge.label}
+              </text>)}
             {layout.start && <circle cx={layout.start.x} cy={layout.start.y} r="8" fill="var(--flow-event-fill, white)" stroke="var(--flow-event-stroke, #57718c)" strokeWidth="2" />}
             {layout.end && <circle cx={layout.end.x} cy={layout.end.y} r="8" fill="var(--flow-event-fill, white)" stroke="var(--flow-event-stroke, #57718c)" strokeWidth="3.5" />}
           </svg>
           {layout.positions.map((node, index) => <button key={node.id}
-            className={`process-task flow-${node.kind || 'task'} ${layout.dense ? 'dense-task' : ''} ${node.changes.length ? (kind === 'to-be' ? 'automated-task' : 'changing-task') : ''} ${selected === node.id ? 'selected-task' : ''}`}
-            style={{ left: node.x, top: node.y, width: node.width, height: node.height, fontSize: layout.fontSize, padding: layout.dense ? 0 : layout.fontSize < 11 ? '5px 6px' : '8px 10px' }}
+            className={`process-task flow-${node.kind || 'task'} ${layout.dense ? 'dense-task' : ''} ${node.automated ? 'automated-task' : node.changes.length ? 'changing-task' : ''} ${isLlmReview(node) ? 'flow-llm-review' : ''} ${selected === node.id ? 'selected-task' : ''}`}
+            style={{ left: node.x, top: node.y, width: node.width, height: node.height, fontSize: layout.fontSize, padding: layout.dense ? 0 : narrowPadding ? '5px 6px' : '8px 10px' }}
             title={node.label} aria-label={`${index + 1}. ${node.label}. ${node.actor}. Открыть подробности`} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
             {layout.dense ? (node.width > 14 && node.height > 11 ? <span aria-hidden="true">{index + 1}</span> : null) : <>
-              <span className="process-task-meta" style={{ fontSize: Math.min(10, layout.fontSize) }}><span>{node.kind === 'decision' ? '◇' : node.kind === 'parallel' ? '+' : String(index + 1).padStart(2, '0')}</span>{layout.compact && <span className="process-task-actor">{node.actor}</span>}{kind === 'to-be' && node.changes.length > 0 ? <Settings2 size={Math.min(13, layout.fontSize)} /> : node.changes.length > 0 ? <span className="process-change-dot" /> : null}</span>
-              <span className="process-task-label" style={{ WebkitLineClamp: Math.max(1, Math.min(4, Math.floor((node.height - (layout.fontSize < 11 ? 30 : 36)) / (layout.fontSize * 1.25)))) }}>{actionLabel(node)}</span>
+              <span className="process-task-meta" style={{ fontSize: Math.min(10, layout.fontSize) }}><span>{node.kind === 'decision' ? '◇' : node.kind === 'parallel' ? '+' : String(index + 1).padStart(2, '0')}</span>{layout.compact && <span className="process-task-actor">{node.actor}</span>}{isLlmReview(node) ? <Bot size={Math.min(13, layout.fontSize)} aria-hidden="true" /> : node.automated ? <Settings2 size={Math.min(13, layout.fontSize)} /> : node.changes.length > 0 ? <span className="process-change-dot" /> : null}</span>
+              <span className="process-task-label" style={{ WebkitLineClamp: visibleLines }}>{actionLabel(node)}</span>
             </>}
           </button>)}
         </div>
@@ -64,6 +95,8 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
   const [error, setError] = useState('');
   const [excluded, setExcluded] = useState([]);
   const [view, setView] = useState('as-is');
+  const [expanded, setExpanded] = useState(false);
+  const frameId = useId();
   const [selected, setSelected] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState('as-is');
   const [editing, setEditing] = useState(false);
@@ -73,13 +106,14 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
   const enabled = (node) => findings.filter((item) => node.finding_ids.includes(item.id) && !excluded.includes(item.id));
   const currentNodes = (draft?.nodes || []).map((node) => ({ ...node, changes: enabled(node), label: node.title, actor: node.actor || 'Участник не указан' }));
   const proposedNodes = currentNodes.map((node) => node.changes.length ? {
-    ...node, actor: 'Автоматизация (проект)', label: node.changes.map((item) => item.proposal).join(' '),
+    ...node, actor: 'Автоматизация (проект)', label: node.changes.map((item) => item.proposal).join(' '), automated: true,
   } : node);
   const route = `/documents/${documentId}/process-diagrams`;
   const activeFlow = draft?.flows?.[view];
   const graphNodes = (variant, legacy) => draft?.flows?.[variant]?.nodes.map((node) => {
     const source = currentNodes.find((item) => item.id === node.base_id);
-    return { ...source, ...node, changes: source?.changes || [], label: node.title };
+    const automated = variant === 'to-be' && source?.changes.length > 0 && node.actor !== source.actor;
+    return { ...source, ...node, changes: source?.changes || [], label: node.title, automated };
   }) || legacy;
   const asIsNodes = graphNodes('as-is', currentNodes);
   const toBeNodes = graphNodes('to-be', proposedNodes);
@@ -122,15 +156,24 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
           <div className="process-view-switch" role="group" aria-label="Вариант схемы">
             {[['as-is', 'AS-IS'], ['to-be', 'TO-BE'], ['compare', 'Рядом']].map(([value, label]) => <button key={value} aria-pressed={view === value} disabled={editing} onClick={() => { setView(value); setSelected(null); }}>{label}</button>)}
           </div>
-          {view !== 'compare' && <div className="process-editor-actions"><button className="button secondary" disabled={busy || disabled || editing} onClick={() => setEditing(true)}><Pencil size={15} aria-hidden="true" />Редактировать</button>
-            <a className="button secondary" href={`/api${route}/${view}/bpmn`}><Download size={15} aria-hidden="true" />Скачать BPMN</a></div>}
+          <div className="process-editor-actions">
+            <button type="button" className="button secondary" aria-expanded={expanded} aria-controls={frameId} onClick={() => setExpanded(!expanded)}>
+              {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+              {expanded ? 'Свернуть схему' : 'Развернуть схему'}
+            </button>
+            {view !== 'compare' && <>
+              <button className="button secondary" disabled={busy || disabled || editing} onClick={() => setEditing(true)}><Pencil size={15} aria-hidden="true" />Редактировать</button>
+              <a className="button secondary" href={`/api${route}/${view}/bpmn`}><Download size={15} aria-hidden="true" />Скачать BPMN</a>
+            </>}
+          </div>
         </div>
         {editing && <ProcessEditor key={view} graph={activeFlow || sequentialGraph(view === 'as-is' ? currentNodes : proposedNodes)} variant={view} onSave={saveFlow} onClose={() => setEditing(false)} busy={busy || disabled} />}
-        <div className={'process-diagram-frame ' + (view === 'compare' ? 'compare-diagrams' : '')}>
+        <div id={frameId} className={`process-diagram-frame ${view === 'compare' ? 'compare-diagrams' : ''} ${expanded ? 'expanded-diagrams' : ''}`}>
           {view !== 'to-be' && <DiagramCanvas nodes={asIsNodes} edges={draft.flows?.['as-is']?.edges} kind="as-is" selected={selectedVariant === 'as-is' ? selected : null} onSelect={(id) => select(id, 'as-is')} />}
           {view !== 'as-is' && <DiagramCanvas nodes={toBeNodes} edges={draft.flows?.['to-be']?.edges} kind="to-be" selected={selectedVariant === 'to-be' ? selected : null} onSelect={(id) => select(id, 'to-be')} />}
         </div>
-        <div className="process-legend"><span><i className="legend-current" /> Текущее действие</span><span><i className="legend-change" /> Есть предложение</span><span><i className="legend-automation" /> Предлагается автоматизация</span></div>
+        <div className="process-legend"><span><i className="legend-current" /> Текущее действие</span><span><i className="legend-change" /> Есть предложение</span><span><i className="legend-automation" /> Предлагается автоматизация</span>
+          {view !== 'as-is' && toBeNodes.some(isLlmReview) && <span><i className="legend-llm-review" /> Проверка LLM (проект)</span>}</div>
         <p className="muted small process-hint">Вся схема помещается в окне. При плотной раскладке блоки пронумерованы. Названия доступны при выборе блока и в списке действий.</p>
         <details className="process-action-index"><summary>Список действий на схеме</summary>
           {(view === 'compare' ? ['as-is', 'to-be'] : [view]).map((variant) => <section key={variant} aria-label={`Действия ${variant.toUpperCase()}`}>
@@ -145,9 +188,12 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
           <p className="muted small">{flowKinds[chosen.kind] || 'Операция'} · {chosen.actor}</p>
           {chosen.source_kind === 'image' && <p className="muted small">Распознано по изображению: <a href={`/api/documents/${documentId}/visuals/${chosen.visual_id}`} target="_blank" rel="noreferrer">{chosen.visual_label}</a>. Требуется визуальная проверка.</p>}
           {chosen.excerpt && <blockquote>{chosen.excerpt}</blockquote>}
-          {connections.length > 0 && <ul>{connections.map((edge) => <li key={edge.target}>{edge.label && `${edge.label} → `}{chosenNodes.find((node) => node.id === edge.target)?.title}</li>)}</ul>}
+          {connections.length > 0 && <>{chosen.kind === 'decision' && connections.length > 1 && <h4>Исходы условия</h4>}
+            <ul>{connections.map((edge) => <li key={edge.target}>{edge.label && `${edge.label} → `}
+              <button type="button" className="text-button" onClick={() => select(edge.target, selectedVariant)}>{chosenNodes.find((node) => node.id === edge.target)?.title}</button>
+            </li>)}</ul></>}
           {chosen.changes.length > 0 ? <><h4>Предлагаемые изменения</h4>{chosen.changes.map((item) => <div className="process-detail-proposal" key={item.id}><p>{item.proposal}</p><button className="text-button" onClick={() => onFinding(item.id)}>Открыть сценарий</button></div>)}
-            <p className="muted small">Дорожка автоматизации показывает предложение. Участие человека и обработку исключений нужно согласовать.</p></> : <p className="muted small">Для этого действия изменения не выбраны.</p>}
+            <p className="muted small">Дорожка автоматизации показывает предложение. Участие человека и обработку исключений нужно согласовать.</p></> : isLlmReview(chosen) ? <p className="muted small">Предлагаемая проверка после операции сотрудника.</p> : null}
         </aside>}
         {findings.length > 0 && !draft.flows?.['to-be'] && <details className="process-options"><summary>Выбрать сценарии для сравнения</summary>
           <p className="muted small">Выбор действует в текущем просмотре. Сохранённые расчёты и поручения не меняются.</p>
