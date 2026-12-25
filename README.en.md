@@ -4,6 +4,8 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 
 ![Reglatrix showing a synthetic procedure on the work board](docs/screenshots/00-workflow.jpg)
 
+[Try the interactive demo](https://reglament-portfolio-demo.wigglyferry.chatgpt.site) using a built-in sample or a training TXT/MD file. The demo uses rule-based analysis and includes prebuilt process diagrams and a sample implementation brief. [OpenRouter model comparison](docs/llm-benchmark-2026-12.md) covers three models and includes measured quality, time, and costs.
+
 ## What you can do
 
 - Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read embedded screenshots and scanned pages.
