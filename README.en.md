@@ -17,7 +17,7 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 
 ## Get started
 
-For a standalone Windows x64 window, download the installer from **Assets** and launch Reglatrix from the Start menu. Open **Данные → Настройки OpenRouter (.env)** to enter your own key, then restart from the same menu. [Windows desktop release](https://github.com/kpoff0/reglatrix/releases/tag/v1.1.0)
+For a standalone Windows x64 window, download the installer from **Assets** and launch Reglatrix from the Start menu. Open **Данные → Настройки OpenRouter (.env)** to enter your own key, then restart from the same menu. [Latest Windows desktop release](https://github.com/kpoff0/reglatrix/releases/latest)
 
 Use Docker Compose, or follow the Windows x64 setup with Git and Node.js 24 LTS. [Windows instructions](README.md#windows-x64)
 

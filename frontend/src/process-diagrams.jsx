@@ -1,12 +1,18 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Download, GitCompareArrows, LoaderCircle, Maximize2, Minimize2, Pencil, Settings2, X } from 'lucide-react';
+import { Bot, CheckCircle2, ClipboardList, Diamond, Download, GitCompareArrows, GitFork, LoaderCircle, Maximize2, Minimize2, Pencil, Play, Settings2, X } from 'lucide-react';
 import { processLayout } from './process-layout.js';
 import { ProcessEditor, flowKinds } from './process-editor.jsx';
 
 const LLM_REVIEW_ACTOR = 'LLM (проект)';
+const nodeIcons = { start: Play, end: CheckCircle2, decision: Diamond, parallel: GitFork };
 
 function isLlmReview(node) {
   return node.kind === 'task' && node.actor === LLM_REVIEW_ACTOR;
+}
+
+function NodeIcon({ node, size }) {
+  const Icon = nodeIcons[node.kind] || (isLlmReview(node) ? Bot : node.automated ? Settings2 : ClipboardList);
+  return <Icon size={size} aria-hidden="true" />;
 }
 
 function actionLabel(node) {
@@ -72,7 +78,11 @@ function DiagramCanvas({ nodes, edges, kind, selected, onSelect }) {
             style={{ left: node.x, top: node.y, width: node.width, height: node.height, fontSize: layout.fontSize, padding: layout.dense ? 0 : narrowPadding ? '5px 6px' : '8px 10px' }}
             title={node.label} aria-label={`${index + 1}. ${node.label}. ${node.actor}. Открыть подробности`} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
             {layout.dense ? (node.width > 14 && node.height > 11 ? <span aria-hidden="true">{index + 1}</span> : null) : <>
-              <span className="process-task-meta" style={{ fontSize: Math.min(10, layout.fontSize) }}><span>{node.kind === 'decision' ? '◇' : node.kind === 'parallel' ? '+' : String(index + 1).padStart(2, '0')}</span>{layout.compact && <span className="process-task-actor">{node.actor}</span>}{isLlmReview(node) ? <Bot size={Math.min(13, layout.fontSize)} aria-hidden="true" /> : node.automated ? <Settings2 size={Math.min(13, layout.fontSize)} /> : node.changes.length > 0 ? <span className="process-change-dot" /> : null}</span>
+              <span className="process-task-meta" style={{ fontSize: Math.min(10, layout.fontSize) }}>
+                <NodeIcon node={node} size={Math.min(14, layout.fontSize + 1)} />
+                {layout.compact && <span className="process-task-actor">{node.actor}</span>}
+                {node.changes.length > 0 && !node.automated && <span className="process-change-dot" />}
+              </span>
               <span className="process-task-label" style={{ WebkitLineClamp: visibleLines }}>{actionLabel(node)}</span>
             </>}
           </button>)}

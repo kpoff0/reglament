@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 const currency = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
 export const usd = (value) => value == null ? 'Нет данных' : currency.format(Number(value));
@@ -8,14 +8,33 @@ const timestamp = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeSty
 const amount = (value) => Number(value);
 
 function Chart({ title, series, field, format, labels }) {
+  const [active, setActive] = useState(null);
+  const fillId = useId();
   const values = series.map((item) => amount(item[field]));
   const max = Math.max(0, ...values);
-  return <figure className={'llm-chart llm-chart-' + field} aria-label={title}>
+  const width = 600, height = 126;
+  const points = values.map((value, index) => [width * (index + .5) / values.length, height - (max ? value / max * (height - 13) : 0)]);
+  const trace = points.map(([x, y]) => `${x},${y}`).join(' ');
+  const selected = points[active];
+  return <figure className={'analytics-panel llm-chart llm-chart-' + field} aria-label={title}>
     <figcaption><strong>{title}</strong><span>{format(values.reduce((sum, value) => sum + value, 0))}</span></figcaption>
-    <div className="llm-chart-bars" aria-hidden="true">{values.map((value, index) => <div key={series[index].bucket}
-      title={`${labels[index]} · ${format(value)}`}>
-      {value > 0 && <span style={{ height: `${value / max * 100}%` }} />}
-    </div>)}</div>
+    <div className="analytics-plot">
+      {field === 'spent_usd' && points.length > 1 && <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox">
+          <stop stopColor="currentColor" stopOpacity=".32" /><stop offset="100%" stopColor="currentColor" stopOpacity=".03" />
+        </linearGradient></defs>
+        <polygon points={`${points[0][0]},${height} ${trace} ${points.at(-1)[0]},${height}`} fill={`url(#${fillId})`} />
+        <polyline points={trace} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </svg>}
+      <div className="llm-chart-bars" onPointerLeave={() => setActive(null)}>
+        {values.map((value, index) => <button key={series[index].bucket} type="button" className={index === active ? 'active' : ''}
+          aria-label={`${labels[index]} · ${format(value)}`} onPointerEnter={() => setActive(index)}
+          onFocus={() => setActive(index)} onBlur={() => setActive(null)} onClick={() => setActive(index)}>
+          {field === 'failures' && value > 0 && <span style={{ height: `${value / max * 100}%` }} />}
+        </button>)}
+      </div>
+      {selected && <span className="analytics-tooltip" role="status">{labels[active]} · <strong>{format(values[active])}</strong></span>}
+    </div>
     <div className="llm-chart-axis" aria-hidden="true"><span>{labels[0]}</span><span>{labels[Math.floor(labels.length / 2)]}</span><span>{labels.at(-1)}</span></div>
   </figure>;
 }

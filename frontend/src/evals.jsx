@@ -11,6 +11,35 @@ const date = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: '
 const format = (value, formatter) => value == null ? '—' : formatter.format(value);
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+const metrics = {
+  f1: { label: 'F1', read: (item) => item.f1, formatter: percent },
+  time: { label: 'Время на документ', read: (item) => item.ms_per_doc == null ? null : item.ms_per_doc / 1000, formatter: seconds },
+  cost: { label: 'Расход на документ', read: (item) => item.usd_per_doc, formatter: usd },
+};
+
+function ModelComparison({ summary, onSelect }) {
+  const [metric, setMetric] = useState('f1');
+  if (summary.length < 2) return null;
+  const { label, read, formatter } = metrics[metric];
+  const values = summary.map(read);
+  if (summary.every((item) => item.completed === 0)) return null;
+  const max = metric === 'f1' ? 1 : Math.max(0, ...values);
+  return <figure className="analytics-panel model-comparison" aria-label={`Сравнение моделей · ${label}`}>
+    <figcaption className="analytics-heading"><strong>{label}{metric === 'time' ? ', сек.' : ''}</strong>
+      <div className="analytics-toggle" role="group" aria-label="Метрика сравнения моделей">
+        {Object.entries(metrics).map(([key, item]) => <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}>{item.label}</button>)}
+      </div>
+    </figcaption>
+    <ul className="analytics-models">
+      {summary.map((item, index) => <li key={index}>
+        <div><button type="button" className="text-button" onClick={() => onSelect(String(index))}>{item.model}</button>
+          <strong>{format(values[index], formatter)}</strong></div>
+        <span className="analytics-meter" aria-hidden="true">{values[index] != null && max > 0 && <span style={{ width: `${100 * values[index] / max}%` }} />}</span>
+      </li>)}
+    </ul>
+  </figure>;
+}
+
 function CaseReview({ api, Dialog, run, item, onSaved, onClose }) {
   const [detail, setDetail] = useState(null);
   const [match, setMatch] = useState('');
@@ -209,6 +238,7 @@ export function Evals({ api, Dialog }) {
     {run && <section className="surface evals-panel evals-results">
       <div className="section-title"><span className="tile-icon"><FlaskConical size={18} aria-hidden="true" /></span><div><h2>Сравнение моделей</h2>
         <p>Первичная оценка сопоставляет категорию и цитату с разметкой. Откройте результат, чтобы проверить смысл рекомендации и ТЗ.</p></div></div>
+      <ModelComparison summary={run.summary} onSelect={setModelFilter} />
       <div className="table-scroll"><table><thead><tr>{['Модель', 'Готово / попыток', 'F1', 'Точность', 'Полнота', 'Пропущено', 'Ложные', 'Сек. / док.', '$ / док.', 'ТЗ', 'Потрачено'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
         <tbody>{run.summary.map((item, index) => <tr key={index}><td><button className="file-button" onClick={() => setModelFilter(String(index))}>{item.model}</button><small>{item.account_id} · проверено человеком {item.reviewed}</small></td>
           <td>{item.completed} / {item.tested}{item.partial > 0 && <small> · {item.partial} частично</small>}</td><td>{format(item.f1, percent)}</td><td>{format(item.precision, percent)}</td><td>{format(item.recall, percent)}</td><td>{item.completed ? item.fn : '—'}</td><td>{item.completed ? item.fp : '—'}</td>

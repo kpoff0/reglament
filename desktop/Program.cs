@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -55,14 +56,17 @@ internal sealed class DesktopWindow : Form
     private readonly string dataDirectory = Environment.GetEnvironmentVariable("REGLATRIX_DESKTOP_DATA_DIR") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Reglatrix");
     private readonly WebView2 browser = new WebView2 { Dock = DockStyle.Fill };
-    private readonly ToolStripMenuItem dataMenu = new ToolStripMenuItem("Данные");
     private readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-        Font = new Font("Segoe UI", 15), ForeColor = Color.FromArgb(78, 54, 117), BackColor = Color.FromArgb(249, 246, 253) };
+        Font = new Font("Segoe UI", 15) };
+    private readonly Button recovery = new Button { Dock = DockStyle.Bottom, Height = 42, FlatStyle = FlatStyle.Flat,
+        Text = "Настройки OpenRouter (.env)", Visible = false };
     private Process backend;
     private Uri localOrigin;
     private bool working;
     private bool transferring;
     private bool closing;
+    private bool darkTheme;
+    private string ThemeFile { get { return Path.Combine(dataDirectory, "theme.txt"); } }
 
     internal DesktopWindow()
     {
@@ -72,21 +76,20 @@ internal sealed class DesktopWindow : Form
         ClientSize = new Size(1320, 850);
         MinimumSize = new Size(790, 560);
         AutoScaleMode = AutoScaleMode.Dpi;
-        var menu = new MenuStrip { Font = new Font("Segoe UI", 10), BackColor = Color.FromArgb(249, 246, 253) };
-        dataMenu.DropDownItems.Add("Настройки OpenRouter (.env)", null, OpenSettings);
-        dataMenu.DropDownItems.Add("Открыть папку данных", null, delegate { ShellOpen(dataDirectory); });
-        dataMenu.DropDownItems.Add(new ToolStripSeparator());
-        dataMenu.DropDownItems.Add("Перенести данные из прежней копии…", null, ImportLegacy);
-        dataMenu.DropDownItems.Add("Перезапустить приложение", null, Restart);
-        menu.Items.Add(dataMenu);
-        MainMenuStrip = menu;
+        recovery.Click += OpenSettings;
         Controls.Add(browser);
         Controls.Add(status);
-        Controls.Add(menu);
+        Controls.Add(recovery);
         status.Text = "Запускается Reglatrix…";
-        dataMenu.Enabled = false;
         browser.Visible = false;
-        Shown += async delegate { await OpenWorkspace(); };
+        Shown += async delegate
+        {
+            try { darkTheme = File.ReadAllText(ThemeFile) == "lilac"; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            ApplyChrome(darkTheme);
+            await OpenWorkspace();
+        };
         FormClosing += ClosingWindow;
     }
 
@@ -113,7 +116,7 @@ internal sealed class DesktopWindow : Form
     private async Task OpenWorkspace()
     {
         working = true;
-        dataMenu.Enabled = false;
+        recovery.Visible = false;
         status.Visible = true;
         browser.Visible = false;
         status.Text = "Запускается Reglatrix…\r\nПри первом запуске подготавливается база данных.";
@@ -129,6 +132,8 @@ internal sealed class DesktopWindow : Form
                 core.Settings.IsStatusBarEnabled = false;
                 core.NavigationStarting += NavigationStarting;
                 core.NewWindowRequested += NewWindowRequested;
+                core.WebMessageReceived += DesktopMessageReceived;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__reglatrixDesktop = true;");
             }
             if (closing) return;
             backend = Launch("runtime.py");
@@ -146,18 +151,63 @@ internal sealed class DesktopWindow : Form
             localOrigin = location;
             browser.Visible = true;
             status.Visible = false;
-            browser.Source = localOrigin;
+            browser.Source = new UriBuilder(localOrigin) { Query = "desktop-theme=" + (darkTheme ? "lilac" : "light") }.Uri;
         }
         catch (Exception error)
         {
             if (closing) return;
             StopBackend();
             status.Text = "Не удалось запустить Reglatrix.\r\n" + error.Message;
+            recovery.Visible = true;
         }
         finally
         {
             working = false;
-            if (!closing) dataMenu.Enabled = true;
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    private void ApplyChrome(bool dark)
+    {
+        var background = dark ? Color.FromArgb(21, 27, 45) : Color.FromArgb(243, 241, 250);
+        var foreground = dark ? Color.FromArgb(243, 241, 255) : Color.FromArgb(36, 35, 55);
+        BackColor = status.BackColor = recovery.BackColor = browser.DefaultBackgroundColor = background;
+        status.ForeColor = recovery.ForeColor = foreground;
+        int mode = dark ? 1 : 0;
+        if (DwmSetWindowAttribute(Handle, 20, ref mode, sizeof(int)) != 0)
+            DwmSetWindowAttribute(Handle, 19, ref mode, sizeof(int));
+        int caption = ColorTranslator.ToWin32(background), text = ColorTranslator.ToWin32(foreground);
+        DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+        DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));
+    }
+
+    private void DesktopMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        Uri source;
+        if (!Uri.TryCreate(args.Source, UriKind.Absolute, out source) || !OnLocalOrigin(source)) return;
+        string command;
+        try { command = args.TryGetWebMessageAsString(); }
+        catch (ArgumentException) { return; }
+        if (command == "theme:light" || command == "theme:lilac")
+        {
+            bool dark = command == "theme:lilac";
+            if (darkTheme == dark) return;
+            darkTheme = dark;
+            ApplyChrome(dark);
+            try { File.WriteAllText(ThemeFile, dark ? "lilac" : "light"); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return;
+        }
+        if (working || closing) return;
+        switch (command)
+        {
+            case "desktop:settings": OpenSettings(this, EventArgs.Empty); break;
+            case "desktop:folder": ShellOpen(dataDirectory); break;
+            case "desktop:import": ImportLegacy(this, EventArgs.Empty); break;
+            case "desktop:restart": Restart(this, EventArgs.Empty); break;
         }
     }
 
@@ -206,7 +256,6 @@ internal sealed class DesktopWindow : Form
     private async void Restart(object sender, EventArgs args)
     {
         if (working) return;
-        dataMenu.Enabled = false;
         StopBackend();
         await OpenWorkspace();
     }
@@ -223,7 +272,6 @@ internal sealed class DesktopWindow : Form
         if (MessageBox.Show(this, "Оставьте прежний Reglatrix запущенным. Документы и связанные данные будут скопированы в пустую настольную копию.",
             "Перенос данных", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
         working = transferring = true;
-        dataMenu.Enabled = false;
         browser.Visible = false;
         status.Visible = true;
         status.Text = "Переносится база Reglatrix…";

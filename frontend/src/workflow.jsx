@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, FileText, Plus, Search, SlidersHorizontal, UserRound } from 'lucide-react';
+import { ArrowUpRight, CloudUpload, FileText, GitBranch, ListFilter, Plus, Search, SlidersHorizontal, UserRound } from 'lucide-react';
 
 const stages = [
   ['review', 'Нужно разобрать', 'Новые отчёты появятся здесь после загрузки.'],
@@ -53,6 +53,7 @@ export function Workflow({ documents, sources, open, onUpload, onDemo, busy }) {
   const visible = documents.filter((doc) =>
     doc.name.toLocaleLowerCase('ru-RU').includes(words) && (!bottlenecksOnly || doc.bottlenecks > 0));
   const scenarios = visible.reduce((total, doc) => total + doc.findings, 0);
+  const bottlenecks = visible.reduce((total, doc) => total + doc.bottlenecks, 0);
   const filtered = Boolean(words || bottlenecksOnly);
 
   return <>
@@ -61,13 +62,17 @@ export function Workflow({ documents, sources, open, onUpload, onDemo, busy }) {
       <button className="button primary" onClick={onUpload} disabled={busy}><Plus size={19} /> Загрузить документы</button>
     </div>
     {documents.length === 0 ? <section className="surface empty workflow-empty">
-      <span className="empty-icon"><FileText size={25} aria-hidden="true" /></span>
+      <span className="empty-icon"><CloudUpload size={30} aria-hidden="true" /></span>
       <h2>Документов пока нет</h2>
       <p>Загрузите файл или архив. После анализа регламент появится на доске.</p>
       <button className="button secondary" onClick={onDemo} disabled={busy}>Добавить пример</button>
     </section> : <>
+      <dl className="workflow-metrics" aria-label="Сводка по регламентам">
+        <div className="surface"><dt><FileText size={16} aria-hidden="true" /> Документы</dt><dd>{numbers.format(visible.length)}</dd></div>
+        <div className="surface"><dt><GitBranch size={16} aria-hidden="true" /> Сценарии автоматизации</dt><dd>{numbers.format(scenarios)}</dd></div>
+        <div className="surface"><dt><ListFilter size={16} aria-hidden="true" /> Узкие места</dt><dd>{numbers.format(bottlenecks)}</dd></div>
+      </dl>
       <div className="workflow-tools">
-        <p className="workflow-tally"><strong>{counted(visible.length, documentWords)}</strong> · {counted(scenarios, scenarioWords)}</p>
         <div className="filters">
           <label className="search"><Search size={16} /><input type="search" aria-label="Найти по названию" placeholder="Найти по названию" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
           <label className="filter"><SlidersHorizontal size={15} /><select aria-label="Фильтр документов" value={bottlenecksOnly ? 'bottlenecks' : 'all'} onChange={(event) => setBottlenecksOnly(event.target.value === 'bottlenecks')}>

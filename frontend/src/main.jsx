@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { inboxId, ReviewInbox, SpecialistPage } from './implementation.jsx';
 import { Workflow } from './workflow.jsx';
-import { BrandWordmark, initializeTheme, ThemeSwitch } from './branding.jsx';
+import { BrandWordmark, DesktopDataMenu, initializeTheme, ThemeSwitch } from './branding.jsx';
 import { ProcessDiagrams } from './process-diagrams.jsx';
 import { LLMSettings } from './llm-settings.jsx';
 import { FindingFeedback } from './finding-feedback.jsx';
@@ -496,12 +496,19 @@ function App() {
 
   useEffect(() => {
     const menu = navElement.current;
-    const current = menu?.querySelector('[aria-current="page"]');
-    if (!current || menu.scrollWidth <= menu.clientWidth) return;
-    const item = current.getBoundingClientRect();
-    const frame = menu.getBoundingClientRect();
-    if (item.left < frame.left) menu.scrollLeft += item.left - frame.left - 3;
-    else if (item.right > frame.right) menu.scrollLeft += item.right - frame.right + 3;
+    if (!menu) return;
+    function showCurrent() {
+      const current = menu.querySelector('[aria-current="page"]');
+      if (!current || menu.scrollWidth <= menu.clientWidth) return;
+      const item = current.getBoundingClientRect();
+      const frame = menu.getBoundingClientRect();
+      if (item.left < frame.left) menu.scrollLeft += item.left - frame.left - 3;
+      else if (item.right > frame.right) menu.scrollLeft += item.right - frame.right + 3;
+    }
+    showCurrent();
+    const observer = new ResizeObserver(showCurrent);
+    observer.observe(menu);
+    return () => observer.disconnect();
   }, [view]);
 
   function go(next) {
@@ -567,7 +574,10 @@ function App() {
   const nav = [['library', 'В работе'], ['sources', 'Источники'], ['savings', 'Экономия'], ['priorities', 'Приоритеты'], ['effects', 'Фактический эффект'], ['portfolio', 'Карта автоматизации'], ['llm', 'ИИ и расходы'], ['evals', 'Качество ИИ']];
   return <div className="app">
     <header className="topbar">
-      <button className="brand" onClick={() => go('library')} aria-label="Reglatrix, главная"><BrandWordmark /></button>
+      <div className="topbar-brand">
+        <button className="brand" onClick={() => go('library')} aria-label="Reglatrix, главная"><BrandWordmark /></button>
+        <DesktopDataMenu />
+      </div>
       <nav ref={navElement} aria-label="Рабочее пространство">{nav.map(([key, label]) => <button key={key} className="nav-item" onClick={() => go(key)} aria-current={key === view ? 'page' : undefined}>{label}</button>)}</nav>
       <div className="topbar-actions">
         <ThemeSwitch />
