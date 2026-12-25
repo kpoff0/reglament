@@ -1,124 +1,109 @@
-import { routeProcessEdges } from './process-routing.js';
+import { reaches, routeProcessEdges } from './process-routing.js';
 
-function flowRanks(nodes, outgoing) {
-  const start = nodes.find((node) => node.kind === 'start');
-  if (!start) return null;
-  const ranks = new Map([[start.id, 0]]);
-  const queue = [start.id];
-  for (let index = 0; index < queue.length; index += 1) {
-    const source = queue[index];
-    for (const target of outgoing.get(source) || []) {
-      if (ranks.has(target)) continue;
-      ranks.set(target, ranks.get(source) + 1);
-      queue.push(target);
+export const LLM_REVIEW_ACTOR = 'LLM (проект)';
+
+const laneInset = 118;
+const edgeId = (edge) => `${edge.source}:${edge.target}`;
+
+function lanePositions(positions) {
+  const laneRow = Math.max(...positions.map((node) => node.height)) + 40;
+  const actors = [...new Set(positions.map((node) => node.actor))];
+  const lanes = [];
+  let top = 14;
+  for (const actor of actors) {
+    const laneNodes = positions.filter((node) => node.actor === actor);
+    const used = new Map();
+    for (const node of laneNodes) {
+      const column = Math.round(node.x);
+      const row = used.get(column) || 0;
+      node.x += laneInset;
+      node.y = top + row * laneRow + 20;
+      used.set(column, row + 1);
     }
+    const height = Math.max(...used.values()) * laneRow;
+    lanes.push({ actor, top, height });
+    top += height;
   }
-  return ranks.size === nodes.length ? ranks : null;
+  const width = Math.max(...positions.map((node) => node.x + node.width)) + 42;
+  return { lanes, width, height: top + 14 };
 }
 
-// Fit the complete process into the viewport. Dense processes wrap in reading order.
-export function processLayout(nodes, availableWidth = 1000, availableHeight = 370, edges = null) {
-  const width = Math.max(100, availableWidth);
-  const height = Math.max(100, availableHeight);
-  const actors = [...new Set(nodes.map((node) => node.actor || 'Участник не указан'))];
-  const count = Math.max(1, nodes.length);
-  const labelWidth = Math.min(110, width * .16);
-  const cap = 34;
-  const gap = 14;
-  const outgoing = new Map(nodes.map((node) => [node.id, []]));
-  for (const edge of edges || []) outgoing.get(edge.source)?.push(edge.target);
-  const ranks = edges ? flowRanks(nodes, outgoing) : null;
-  const topPadding = edges?.some((edge) => edge.label || ranks?.get(edge.source) > ranks?.get(edge.target))
-    ? Math.min(54, height * .24) : 12;
-  const availableNodeHeight = height - topPadding - (edges ? Math.min(26, height * .12) : 12);
-  const columns = ranks ? Math.max(...ranks.values()) + 1 : count;
-  const singleWidth = (width - labelWidth - cap * 2 - gap * (columns - 1) - 12) / columns;
-  const laneRows = actors.map((actor) => {
-    const groups = new Map();
-    for (const node of nodes.filter((item) => item.actor === actor)) {
-      const rank = ranks?.get(node.id) ?? node.id;
-      groups.set(rank, (groups.get(rank) || 0) + 1);
-    }
-    return Math.max(1, ...groups.values());
+function labeledEdge(edge) {
+  const label = edge.label?.length > 32 ? edge.label.slice(0, 31) + '…' : edge.label;
+  return { id: edgeId(edge), sources: [`${edge.source}:out`], targets: [`${edge.target}:in`],
+    ...(label ? { labels: [{ id: `${edgeId(edge)}:label`, text: label, width: label.length * 7 + 10, height: 19 }] } : {}) };
+}
+
+export async function layoutProcess(elk, nodes, edges, flowchart, detailed = false) {
+  if (!nodes.length) return { positions: [], routed: [], lanes: [] };
+  const ids = new Set(nodes.map((node) => node.id));
+  const links = (edges || nodes.slice(1).map((node, index) => ({ source: nodes[index].id, target: node.id })))
+    .filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  const side = flowchart ? { input: 'NORTH', output: 'SOUTH' } : { input: 'WEST', output: 'EAST' };
+  const arranged = await elk.layout({
+    id: 'process',
+    layoutOptions: {
+      'elk.algorithm': 'layered', 'elk.direction': flowchart ? 'DOWN' : 'RIGHT', 'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.spacing.nodeNode': flowchart ? '70' : '36',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '72',
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    },
+    children: nodes.map((node) => ({
+      id: node.id, width: detailed ? 232 : 144, height: detailed && !node.hasDescription ? 100 : 112,
+      layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
+      ports: [{ id: `${node.id}:in`, layoutOptions: { 'elk.port.side': side.input } },
+        { id: `${node.id}:out`, layoutOptions: { 'elk.port.side': side.output } }],
+    })),
+    edges: links.map(labeledEdge),
   });
-  const totalRows = laneRows.reduce((total, rows) => total + rows, 0);
-  const compact = singleWidth < (edges ? 76 : 108) || availableNodeHeight / Math.max(1, totalRows) < 52;
-  const positions = [];
-  const lanes = [];
-  let nodeWidth, nodeHeight, laneHeight, fontSize;
-  if (!compact) {
-    nodeWidth = Math.min(276, singleWidth);
-    laneHeight = availableNodeHeight / Math.max(1, totalRows);
-    const laneSpacing = height >= 650 && laneHeight >= 85 ? 40 : 22;
-    nodeHeight = Math.min(112, laneHeight - laneSpacing);
-    fontSize = Math.max(10, Math.min(15, nodeWidth / 10, nodeHeight / 4.5));
-    let top = topPadding;
-    actors.forEach((actor, index) => {
-      lanes.push({ actor, top, height: laneRows[index] * laneHeight });
-      top += laneRows[index] * laneHeight;
-    });
-    const used = new Map();
-    nodes.forEach((node, index) => {
-      const column = ranks?.get(node.id) ?? index;
-      const laneIndex = actors.indexOf(node.actor || 'Участник не указан');
-      const key = `${laneIndex}:${column}`;
-      const row = used.get(key) || 0;
-      used.set(key, row + 1);
-      positions.push({ ...node, x: labelWidth + cap + column * (nodeWidth + gap),
-        y: lanes[laneIndex].top + row * laneHeight + (laneHeight - nodeHeight) / 2,
-        width: nodeWidth, height: nodeHeight, direction: 1 });
-    });
-  } else {
-    const side = edges ? 12 : cap;
-    const gridWidth = width - side * 2;
-    const gridHeight = availableNodeHeight;
-    let best = null;
-    for (let columns = 1; columns <= count; columns += 1) {
-      const rows = Math.ceil(count / columns);
-      const columnGap = Math.min(gap, gridWidth / columns / 4);
-      const rowGap = edges ? Math.min(72, gridHeight / rows / 2) : Math.min(20, gridHeight / rows / 4);
-      const widthPerNode = Math.min(276, (gridWidth - columnGap * (columns - 1)) / columns);
-      const heightPerNode = Math.min(112, (gridHeight - rowGap * (rows - 1)) / rows);
-      const score = Math.min(widthPerNode / 84, heightPerNode / 48);
-      if (!best || score > best.score) best = { columns, columnGap, rowGap, widthPerNode, heightPerNode, score };
-    }
-    const { columns, columnGap, rowGap, widthPerNode, heightPerNode } = best;
-    nodeWidth = widthPerNode;
-    nodeHeight = heightPerNode;
-    fontSize = Math.max(8, Math.min(14, nodeWidth / 10, nodeHeight / 6));
-    laneHeight = nodeHeight + rowGap;
-    nodes.forEach((node, index) => {
-      const row = Math.floor(index / columns);
-      const direction = row % 2 ? -1 : 1;
-      const column = direction === 1 ? index % columns : columns - 1 - index % columns;
-      positions.push({ ...node, x: side + column * (nodeWidth + columnGap), y: topPadding + row * laneHeight,
-        width: nodeWidth, height: nodeHeight, direction, row });
-    });
+  const actorById = new Map(nodes.map((node) => [node.id, node.actor]));
+  const positions = arranged.children.map(({ id, x, y, width, height }) => ({ id, x, y, width, height, actor: actorById.get(id) }));
+  const ranks = new Map(positions.map((node) => [node.id, flowchart ? node.y : Math.round(node.x)]));
+  const outgoing = new Map(nodes.map((node) => [node.id, []]));
+  links.forEach((edge) => outgoing.get(edge.source).push(edge.target));
+
+  if (!flowchart) {
+    const { lanes, width, height } = lanePositions(positions);
+    const routed = routeProcessEdges(positions, links, ranks, outgoing, width, height, laneInset).map((edge) =>
+      ({ ...edge, points: pathPoints(edge.d) }));
+    return { positions, lanes: lanes.map((lane) => ({ ...lane, width })), routed };
   }
-  const centerY = (node) => node.y + node.height / 2;
-  const inputX = (node) => node.direction === 1 ? node.x : node.x + node.width;
-  const outputX = (node) => node.direction === 1 ? node.x + node.width : node.x;
-  const links = [];
-  let start = null, end = null;
-  const routed = edges ? routeProcessEdges(positions, edges, ranks, outgoing, width, height, compact ? 0 : labelWidth) : [];
-  if (!edges && positions.length) {
-    const first = positions[0], last = positions.at(-1);
-    start = { x: inputX(first) - 20, y: centerY(first) };
-    end = { x: outputX(last) + last.direction * 20, y: centerY(last) };
-    links.push(`M ${start.x + 8} ${start.y} H ${inputX(first) - 2}`);
-    positions.slice(1).forEach((node, index) => {
-      const previous = positions[index];
-      const from = outputX(previous), to = inputX(node);
-      if (compact && previous.row !== node.row) {
-        const outside = from + previous.direction * 11;
-        links.push(`M ${from} ${centerY(previous)} H ${outside} V ${centerY(node)} H ${to + node.direction * -2}`);
-      } else {
-        const middle = (from + to) / 2;
-        links.push(`M ${from} ${centerY(previous)} H ${middle} V ${centerY(node)} H ${to - node.direction * 2}`);
-      }
-    });
-    links.push(`M ${outputX(last)} ${centerY(last)} H ${end.x - last.direction * 8}`);
+
+  const geometryById = new Map((arranged.edges || []).map((edge) => [edge.id, edge]));
+  const routed = links.map((edge) => {
+    const geometry = geometryById.get(edgeId(edge));
+    const segment = geometry?.sections?.[0];
+    const points = segment ? [segment.startPoint, ...(segment.bendPoints || []), segment.endPoint] : [];
+    const label = geometry?.labels?.[0];
+    const returning = ranks.get(edge.source) >= ranks.get(edge.target) && reaches(outgoing, edge.target, edge.source);
+    return { ...edge, points, returning, x: (label?.x ?? 0) + (label?.width ?? 0) / 2, y: (label?.y ?? 0) + (label?.height ?? 0) / 2 };
+  });
+  return { positions, lanes: [], routed };
+}
+
+function pathPoints(path) {
+  const points = [];
+  for (const [, command, x, y] of path.matchAll(/([MHV]) ([\d.eE+-]+)(?: ([\d.eE+-]+))?/g)) {
+    const previous = points.at(-1);
+    if (command === 'M') points.push({ x: Number(x), y: Number(y) });
+    else if (command === 'H') points.push({ x: Number(x), y: previous.y });
+    else points.push({ x: previous.x, y: Number(x) });
   }
-  return { actors, lanes, compact, dense: nodeWidth < 76 || nodeHeight < 42, labelWidth, laneHeight, nodeWidth, nodeHeight, positions,
-    height, width, links, routed, fontSize, start, end };
+  return points;
+}
+
+export function roundedProcessPath(points) {
+  const path = points.filter((point, index) => !index || point.x !== points[index - 1].x || point.y !== points[index - 1].y);
+  if (path.length < 2) return '';
+  let result = `M ${path[0].x} ${path[0].y}`;
+  for (let index = 1; index < path.length - 1; index += 1) {
+    const [previous, point, next] = path.slice(index - 1, index + 2);
+    const incoming = Math.hypot(point.x - previous.x, point.y - previous.y);
+    const outgoing = Math.hypot(point.x - next.x, point.y - next.y);
+    const radius = Math.min(10, incoming / 2, outgoing / 2);
+    const before = { x: point.x + (previous.x - point.x) * radius / incoming, y: point.y + (previous.y - point.y) * radius / incoming };
+    const after = { x: point.x + (next.x - point.x) * radius / outgoing, y: point.y + (next.y - point.y) * radius / outgoing };
+    result += ` L ${before.x} ${before.y} Q ${point.x} ${point.y} ${after.x} ${after.y}`;
+  }
+  return result + ` L ${path.at(-1).x} ${path.at(-1).y}`;
 }

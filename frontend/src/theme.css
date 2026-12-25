@@ -73,5 +73,6 @@
 [data-theme="lilac"] .llm-catalog-scroll { scrollbar-color: var(--lilac-active) var(--lilac-field); }
 
 [data-theme="lilac"] .process-view-switch button[aria-pressed="true"] { background: var(--tint); }
+[data-theme="lilac"] .process-viewport { background: radial-gradient(ellipse at 56% 8%, #202c4c, #0d1426 72%); }
 [data-theme="lilac"] :is(.process-step-detail, .report-visuals, .effects-status) { background: var(--lilac-info-soft); color: var(--lilac-info); border-color: var(--border); }
 [data-theme="lilac"] .finding-visual-source { color: var(--lilac-info); }

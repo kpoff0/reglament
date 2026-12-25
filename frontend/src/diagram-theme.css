@@ -1,0 +1,175 @@
+.process-section {
+  --diagram-canvas: #f5f5fc;
+  --diagram-grid: #d9dbea;
+  --diagram-lane: #eef0fa;
+  --diagram-lane-border: #cfd5e8;
+  --diagram-surface: #fdfdff;
+  --diagram-raised: #f2f1fc;
+  --diagram-panel: #fff;
+  --diagram-text: #20243a;
+  --diagram-secondary: #535e76;
+  --diagram-muted: #647089;
+  --diagram-border: #c3cbe1;
+  --diagram-divider: #e0e4f0;
+  --diagram-hover: #3975b9;
+  --diagram-selected: #6556c4;
+  --diagram-focus: #4735a5;
+  --diagram-warning: #89520b;
+  --diagram-error: #b42343;
+  --diagram-success: #176b59;
+  --flow-line: #5a78a6;
+  --flow-active: #276bad;
+  --flow-muted: #a4aec3;
+  --flow-return: #91375d;
+  --node-base-shadow: inset 0 1px #ffffffcc, 0 4px 12px #404e7e21;
+  --node-hover-shadow: 0 0 12px #3975b92e;
+  --node-selected-shadow: 0 0 12px #6556c433;
+  --node-drag-shadow: 0 8px 18px #404e7e42;
+  --diagram-popup-shadow: 0 12px 28px #363f642e;
+  --manual-fill: linear-gradient(145deg, #f0f6ff, #ddebfe); --manual-border: #6d98d1; --manual-icon: #27599a;
+  --ai-fill: linear-gradient(145deg, #e9fbff, #d3f2f9); --ai-border: #69b5cf; --ai-icon: #176680;
+  --api-fill: linear-gradient(145deg, #eef4ff, #dbe6fb); --api-border: #829cd0; --api-icon: #355c9c;
+  --doc-fill: linear-gradient(145deg, #f0f1ff, #e1e4fc); --doc-border: #8d9adb; --doc-icon: #4d59a8;
+  --db-fill: linear-gradient(145deg, #ebf5ff, #d8e9fc); --db-border: #77a2d1; --db-icon: #275f9d;
+  --message-fill: linear-gradient(145deg, #f6f0ff, #e9dffc); --message-border: #ab97dd; --message-icon: #7350b4;
+  --gateway-fill: linear-gradient(145deg, #f4eeff, #e8dcfc); --gateway-border: #a58ad9; --gateway-icon: #6543ab;
+  --event-fill: linear-gradient(145deg, #e9fbf7, #d0efe8); --event-border: #68bdb0; --event-icon: #14695f;
+  --neutral-fill: linear-gradient(145deg, #f2f5fb, #e7ebf4); --neutral-border: #a0acc1; --neutral-icon: #53637b;
+  --diagram-enter-ease: cubic-bezier(.2,.8,.2,1);
+  --diagram-exit-ease: cubic-bezier(.4,0,1,1);
+  --diagram-ease: cubic-bezier(.4,0,.2,1);
+  --diagram-hover-time: 150ms;
+  --diagram-selection-time: 180ms;
+  --diagram-drag-time: 100ms;
+  --diagram-preview-in: 180ms;
+  --diagram-preview-out: 150ms;
+  --diagram-inspector-in: 250ms;
+  --diagram-inspector-out: 180ms;
+  --diagram-zoom-time: 120ms;
+}
+
+[data-theme="lilac"] .process-section {
+  --diagram-canvas: #07162e;
+  --diagram-grid: #203752;
+  --diagram-lane: #0c1c35;
+  --diagram-lane-border: #294361;
+  --diagram-surface: #122943;
+  --diagram-raised: #193554;
+  --diagram-panel: #10243d;
+  --diagram-text: #eff5ff;
+  --diagram-secondary: #b9c9e0;
+  --diagram-muted: #91a5c0;
+  --diagram-border: #41648d;
+  --diagram-divider: #2f4a69;
+  --diagram-hover: #75caff;
+  --diagram-selected: #a5a1ff;
+  --diagram-focus: #e1dfff;
+  --diagram-warning: #e5b35b;
+  --diagram-error: #ed7185;
+  --diagram-success: #70d9be;
+  --flow-line: #598fca;
+  --flow-active: #72d9ff;
+  --flow-muted: #364b66;
+  --flow-return: #efa6cd;
+  --node-base-shadow: inset 0 1px #ffffff24, 0 4px 12px #0000003d;
+  --node-hover-shadow: 0 0 14px #75caff4d;
+  --node-selected-shadow: 0 0 16px #a5a1ff52;
+  --node-drag-shadow: 0 8px 18px #00000068;
+  --diagram-popup-shadow: 0 12px 32px #00000052;
+  --manual-fill: linear-gradient(145deg, #234878, #16345d); --manual-border: #6595cf; --manual-icon: #9bd8ff;
+  --ai-fill: linear-gradient(145deg, #1a6781, #12475f); --ai-border: #4bc5e8; --ai-icon: #92e8ff;
+  --api-fill: linear-gradient(145deg, #254c80, #17365d); --api-border: #638ccb; --api-icon: #9dc7ff;
+  --doc-fill: linear-gradient(145deg, #364981, #273564); --doc-border: #8298e0; --doc-icon: #b6c5ff;
+  --db-fill: linear-gradient(145deg, #245080, #17375e); --db-border: #679ace; --db-icon: #96d1ff;
+  --message-fill: linear-gradient(145deg, #473874, #322756); --message-border: #9c88da; --message-icon: #d2c0ff;
+  --gateway-fill: linear-gradient(145deg, #60419c, #3d286f); --gateway-border: #a784ed; --gateway-icon: #dcc7ff;
+  --event-fill: linear-gradient(145deg, #176d70, #10494e); --event-border: #58c8c5; --event-icon: #a1f0e7;
+  --neutral-fill: linear-gradient(145deg, #304763, #20344d); --neutral-border: #7289a8; --neutral-icon: #c0d0e5;
+}
+
+.operation-manual { --node-paint: var(--manual-fill); --node-rim: var(--manual-border); --icon-color: var(--manual-icon); }
+.operation-ai, .operation-automation { --node-paint: var(--ai-fill); --node-rim: var(--ai-border); --icon-color: var(--ai-icon); }
+.operation-integration { --node-paint: var(--api-fill); --node-rim: var(--api-border); --icon-color: var(--api-icon); }
+.operation-document { --node-paint: var(--doc-fill); --node-rim: var(--doc-border); --icon-color: var(--doc-icon); }
+.operation-database { --node-paint: var(--db-fill); --node-rim: var(--db-border); --icon-color: var(--db-icon); }
+.operation-message { --node-paint: var(--message-fill); --node-rim: var(--message-border); --icon-color: var(--message-icon); }
+.operation-decision, .operation-parallel { --node-paint: var(--gateway-fill); --node-rim: var(--gateway-border); --icon-color: var(--gateway-icon); }
+.operation-start, .operation-end { --node-paint: var(--event-fill); --node-rim: var(--event-border); --icon-color: var(--event-icon); }
+.operation-neutral { --node-paint: var(--neutral-fill); --node-rim: var(--neutral-border); --icon-color: var(--neutral-icon); }
+
+.process-section .process-diagram-frame, .process-section .process-viewport { background: var(--diagram-canvas); border-color: var(--diagram-lane-border); color: var(--diagram-text); }
+.process-section .process-diagram-pane { --flow-return: inherit; }
+.process-section .process-viewport { --flow-line: inherit; --flow-active: inherit; }
+.process-section .process-viewport .react-flow { background-color: var(--diagram-canvas); }
+.process-section .process-pane-heading, .process-section .process-lane-label { background: var(--diagram-raised); color: var(--diagram-text); border-color: var(--diagram-lane-border); }
+.process-section .process-pane-heading span { color: var(--diagram-secondary); }
+.process-section .process-arrange { color: var(--diagram-text); background: var(--diagram-surface); border-color: var(--diagram-border); }
+.process-section .process-arrange:hover { background: var(--diagram-raised); }
+.process-section .process-lane { background: var(--diagram-lane); border-color: var(--diagram-lane-border); }
+.process-section .process-lane.alternate-lane { background: color-mix(in srgb, var(--diagram-lane) 80%, var(--diagram-canvas)); }
+.process-section .process-lane-label { border-left-color: var(--diagram-border); }
+.process-section .process-lane-label:is(.proposed-lane *, .llm-review-lane *) { border-left-color: var(--ai-border); }
+.process-section .process-layout-status { color: var(--diagram-text); }
+.process-section .process-viewport .react-flow__controls-button { color: var(--diagram-text); background: var(--diagram-surface); border-color: var(--diagram-border); }
+.process-section .process-viewport .react-flow__controls-button:hover { background: var(--diagram-raised); }
+.process-section .process-viewport .react-flow__minimap { --xy-minimap-background-color: var(--diagram-surface); --xy-minimap-mask-background-color: color-mix(in srgb, var(--diagram-border) 26%, transparent); border-color: var(--diagram-border); }
+.process-section .process-edge-label { color: var(--diagram-text); background: var(--diagram-surface); border-color: var(--diagram-border); }
+.process-route { transition: opacity var(--diagram-hover-time) var(--diagram-ease); }
+
+.process-section .process-task { --node-gradient: var(--node-paint); --node-stroke: var(--node-rim); color: var(--diagram-text); border-color: var(--node-rim); }
+.process-section .process-task:hover { filter: none; }
+.process-section .process-task-meta { color: var(--icon-color); }
+.process-compact .process-task { grid-template-rows: 72px auto; gap: 8px; }
+.process-compact .process-task-meta { border-radius: 16px; }
+.process-compact .process-task-meta svg { position: relative; }
+.process-compact .process-task-label { font: 500 12px/16px 'Segoe UI', sans-serif; transition: opacity var(--diagram-zoom-time) var(--diagram-ease); }
+.process-compact .process-overview-label { visibility: visible; opacity: 0; }
+.process-compact .process-task:focus-visible .process-overview-label { opacity: 1; }
+.process-compact .flow-start .process-task-meta { border-radius: 50%; }
+.process-compact .flow-end .process-task-meta { border-radius: 17px; }
+.process-compact .process-task-meta, .process-detailed .process-task {
+  box-shadow: var(--node-base-shadow);
+  transition: box-shadow var(--diagram-hover-time) var(--diagram-ease), opacity var(--diagram-selection-time) var(--diagram-ease);
+}
+.process-compact .process-task:hover .process-task-meta, .process-detailed .process-task:hover { box-shadow: var(--node-base-shadow), 0 0 0 1.5px var(--diagram-hover), var(--node-hover-shadow); }
+.process-compact .process-task.selected-task .process-task-meta, .process-detailed .process-task.selected-task {
+  outline: 0; box-shadow: var(--node-base-shadow), 0 0 0 2px var(--diagram-selected), var(--node-selected-shadow);
+}
+.process-section .process-task:focus-visible { outline: 2px solid var(--diagram-focus); outline-offset: 3px; }
+.process-compact .process-task.process-node-dragging .process-task-meta,
+.process-detailed .process-task.process-node-dragging { box-shadow: var(--node-base-shadow), var(--node-drag-shadow); cursor: grabbing; transition-duration: var(--diagram-drag-time); }
+.process-node-muted:not(:hover, :focus-within, .selected-task) .process-task-meta { opacity: .55; }
+.process-node-muted:not(:hover, :focus-within, .selected-task) .process-task-label { opacity: .8; }
+.process-warning-icon { position: absolute; z-index: 3; top: 3px; right: 3px; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--diagram-warning); border-radius: 50%; background: var(--diagram-surface); color: var(--diagram-warning); }
+.process-compact .process-node-warning .process-task-meta { outline: 1px solid var(--diagram-warning); outline-offset: -2px; }
+.process-detailed .process-task { padding: 12px; border-radius: 16px; }
+.process-detailed .process-task-label { font-size: 14px; line-height: 20px; }
+.process-detailed .process-task-description { color: var(--diagram-secondary); font-size: 12px; line-height: 17px; }
+.process-detailed .process-task-actor { color: var(--diagram-secondary); font-size: 12px; line-height: 16px; }
+.process-inspection-layout { overflow-x: clip; }
+.process-section .process-step-detail { color: var(--diagram-text); background: var(--diagram-panel); border-color: var(--diagram-border); padding: 16px; font-size: 13px; line-height: 19px; animation: process-inspector-in var(--diagram-inspector-in) var(--diagram-enter-ease); }
+.process-section .process-inspector-closing { animation: process-inspector-out var(--diagram-inspector-out) var(--diagram-exit-ease) forwards; pointer-events: none; }
+.process-section .process-detail-heading { position: sticky; z-index: 1; top: 0; background: var(--diagram-panel); }
+.process-section .process-detail-heading h3 { font-size: 16px; line-height: 22px; }
+.process-focus { margin: 8px 0; }
+.process-inspection-layout:has(.process-step-detail) { grid-template-columns: minmax(0, 1fr) minmax(320px, 360px); }
+.process-node-preview { color: var(--diagram-text); background: var(--diagram-surface); border-color: var(--diagram-border); padding: 0; overflow: visible; border-radius: 14px; box-shadow: var(--diagram-popup-shadow); font-size: 12px; line-height: 18px; opacity: 1; transform: translateY(0); animation: none; transition: opacity var(--diagram-preview-in) var(--diagram-enter-ease), transform var(--diagram-preview-in) var(--diagram-enter-ease); }
+.process-node-preview::before { content: ''; position: absolute; top: -5px; left: var(--diagram-preview-arrow); width: 8px; height: 8px; background: var(--diagram-surface); border: solid var(--diagram-border); border-width: 1px 0 0 1px; transform: translateX(-50%) rotate(45deg); }
+.process-node-preview.process-preview-above::before { top: auto; bottom: -5px; transform: translateX(-50%) rotate(225deg); }
+.process-preview-scroll { overflow: auto; position: relative; border-radius: inherit; padding: 14px; }
+.process-preview-scroll > strong { font-size: 14px; line-height: 20px; }
+.process-node-preview.process-preview-leaving { opacity: 0; transform: translateY(4px); transition-duration: var(--diagram-preview-out); transition-timing-function: var(--diagram-exit-ease); }
+@starting-style { .process-node-preview { opacity: 0; transform: translateY(6px); } }
+@keyframes process-inspector-in { from { opacity: .7; transform: translateX(100%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes process-inspector-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(100%); } }
+.process-editable .react-flow__handle.connectingfrom { background: var(--flow-active); }
+.process-editable .react-flow__handle.connectingto { background: var(--diagram-error); cursor: not-allowed; }
+.process-editable .react-flow__handle.connectingto.valid { background: var(--diagram-success); cursor: crosshair; }
+@media (max-width: 950px) {
+  .process-inspection-layout:has(.process-step-detail) { grid-template-columns: minmax(0, 1fr); }
+  .process-inspection-layout > .process-step-detail { position: fixed; z-index: 20; bottom: 10px; left: 10px; right: 10px; box-shadow: var(--diagram-popup-shadow); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .process-section { --diagram-hover-time: 0ms; --diagram-selection-time: 0ms; --diagram-drag-time: 0ms; --diagram-preview-in: 0ms; --diagram-preview-out: 0ms; --diagram-inspector-in: 0ms; --diagram-inspector-out: 0ms; --diagram-zoom-time: 0ms; }
+  .process-node-preview, .process-node-preview.process-preview-leaving, .process-section .process-step-detail { transform: none; animation: none; }
+}

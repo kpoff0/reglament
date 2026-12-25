@@ -3,10 +3,10 @@ import { Plus, Save, Trash2 } from 'lucide-react';
 
 export const flowKinds = { task: 'Операция', decision: 'Условие', parallel: 'Параллельные ветки', start: 'Начало', end: 'Завершение' };
 
-export function ProcessEditor({ graph, variant, onSave, onClose, busy }) {
-  const [nodes, setNodes] = useState(graph.nodes);
-  const [edges, setEdges] = useState(graph.edges);
-  const [chosen, setChosen] = useState(graph.nodes[0]?.id);
+export function ProcessEditor({ graph, chosen, onChoose, onChange, variant, onSave, onClose, busy }) {
+  const { nodes, edges } = graph;
+  const setNodes = (value) => onChange((previous) => ({ ...previous, nodes: value }));
+  const setEdges = (value) => onChange((previous) => ({ ...previous, edges: value }));
   const [source, setSource] = useState('');
   const [target, setTarget] = useState('');
   const node = nodes.find((item) => item.id === chosen);
@@ -19,14 +19,14 @@ export function ProcessEditor({ graph, variant, onSave, onClose, busy }) {
   function addNode() {
     const id = `edit-${globalThis.crypto.randomUUID()}`;
     setNodes([...nodes, { id, title: 'Новая операция', actor: node?.actor || 'Участник не указан', kind: 'task', base_id: null }]);
-    setChosen(id);
+    onChoose(id);
   }
 
   function removeNode() {
     const remaining = nodes.filter((item) => item.id !== chosen);
     setNodes(remaining);
     setEdges(edges.filter((edge) => edge.source !== chosen && edge.target !== chosen));
-    setChosen(remaining[0]?.id);
+    onChoose(remaining[0]?.id);
     setSource(''); setTarget('');
   }
 
@@ -35,7 +35,8 @@ export function ProcessEditor({ graph, variant, onSave, onClose, busy }) {
     <fieldset disabled={busy}>
       <legend>Действия и участники</legend>
       <div className="process-editor-line">
-        <label>Блок<select value={chosen || ''} onChange={(event) => setChosen(event.target.value)}>
+        <label>Блок<select value={chosen || ''} onChange={(event) => onChoose(event.target.value)}>
+          <option value="">Выберите блок</option>
           {nodes.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {item.title}</option>)}
         </select></label>
         <button type="button" className="button secondary" onClick={addNode} disabled={nodes.length >= 90}><Plus size={16} aria-hidden="true" />Добавить блок</button>

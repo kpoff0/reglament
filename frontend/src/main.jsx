@@ -20,6 +20,7 @@ import { Portfolio } from './portfolio.jsx';
 import { Sources, sourceNames as sources } from './sources.jsx';
 import './style.css';
 import './theme.css';
+import './diagram-theme.css';
 
 const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });

@@ -1,4 +1,4 @@
-function reaches(outgoing, from, to) {
+export function reaches(outgoing, from, to) {
   const pending = [from];
   const seen = new Set(pending);
   while (pending.length) {
@@ -39,7 +39,8 @@ export function routeProcessEdges(positions, edges, ranks, outgoing, width, heig
   const byId = new Map(positions.map((node) => [node.id, node]));
   const rows = [...new Set(positions.map((node) => node.y))].sort((a, b) => a - b);
   const columns = [...new Set(positions.map((node) => node.x))].sort((a, b) => a - b);
-  const { width: boxWidth, height: boxHeight } = positions[0];
+  const boxWidth = positions[0].width;
+  const boxHeight = Math.max(...positions.map((node) => node.height));
   const horizontal = [], vertical = [];
   const groups = new Map();
   const port = (node, side, count) => {
