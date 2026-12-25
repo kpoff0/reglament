@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)] [string] $Nsis,
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $CacheDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $Version = '1.3.0'
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $Version = '1.3.1'
 )
 
 $ErrorActionPreference = 'Stop'

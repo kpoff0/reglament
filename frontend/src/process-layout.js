@@ -5,27 +5,59 @@ export const LLM_REVIEW_ACTOR = 'LLM (проект)';
 const laneInset = 118;
 const edgeId = (edge) => `${edge.source}:${edge.target}`;
 
-function lanePositions(positions) {
-  const laneRow = Math.max(...positions.map((node) => node.height)) + 40;
-  const actors = [...new Set(positions.map((node) => node.actor))];
-  const lanes = [];
-  let top = 14;
-  for (const actor of actors) {
-    const laneNodes = positions.filter((node) => node.actor === actor);
+export const laneViewportPadding = { edge: 12, bottom: 76 };
+export const laneMinimumZoom = .9;
+
+export function arrangeProcessLanes({ positions: rankedNodes, links }, viewport, detailed) {
+  if (!rankedNodes.length) return { positions: [], routed: [], lanes: [] };
+  const columns = [...new Set(rankedNodes.map(({ x }) => Math.round(x)))].sort((a, b) => a - b);
+  const columnIndex = new Map(columns.map((x, index) => [x, index]));
+  const ranks = new Map(rankedNodes.map(({ id, x }) => [id, columnIndex.get(Math.round(x))]));
+  const gap = links.some(({ label }) => label) ? 36 : detailed ? 18 : 24;
+  const cardHeight = 144;
+  const firstColumn = laneInset + 16;
+  const rightInset = 20;
+  const horizontalSpace = firstColumn + rightInset + (columns.length - 1) * gap;
+  const availableWidth = viewport.width - 2 * laneViewportPadding.edge;
+  const cardWidth = Math.max(detailed ? 110 : 100, Math.min(detailed ? 232 : 168, (availableWidth - horizontalSpace) / columns.length));
+  const occupiedWidth = horizontalSpace + columns.length * cardWidth;
+  const width = Math.max(occupiedWidth, availableWidth);
+  const stride = cardWidth + gap + (width - occupiedWidth) / Math.max(columns.length - 1, 1);
+
+  const byActor = new Map();
+  for (const node of rankedNodes) {
+    if (!byActor.has(node.actor)) byActor.set(node.actor, []);
+    byActor.get(node.actor).push(node);
+  }
+  const groups = [...byActor].map(([actor, nodes]) => {
     const used = new Map();
-    for (const node of laneNodes) {
-      const column = Math.round(node.x);
+    const rows = nodes.map((node) => {
+      const column = ranks.get(node.id);
       const row = used.get(column) || 0;
-      node.x += laneInset;
-      node.y = top + row * laneRow + 20;
       used.set(column, row + 1);
+      return { id: node.id, column, row };
+    });
+    return { actor, rows, rowCount: Math.max(...used.values()) };
+  });
+  const rowCount = groups.reduce((sum, group) => sum + group.rowCount, 0);
+  const widthZoom = Math.max(laneMinimumZoom, Math.min(1, availableWidth / width));
+  const rowHeight = Math.max(cardHeight + 30, (viewport.height - laneViewportPadding.bottom) / (rowCount * widthZoom));
+  const positions = [], lanes = [];
+  let top = 0;
+  for (const { actor, rows, rowCount } of groups) {
+    for (const { id, column, row } of rows) {
+      positions.push({ id, actor, x: firstColumn + column * stride, y: top + row * rowHeight + (rowHeight - cardHeight) / 2,
+        width: cardWidth, height: cardHeight });
     }
-    const height = Math.max(...used.values()) * laneRow;
-    lanes.push({ actor, top, height });
+    const height = rowCount * rowHeight;
+    lanes.push({ actor, top, height, width });
     top += height;
   }
-  const width = Math.max(...positions.map((node) => node.x + node.width)) + 42;
-  return { lanes, width, height: top + 14 };
+  const outgoing = new Map(rankedNodes.map(({ id }) => [id, []]));
+  links.forEach(({ source, target }) => outgoing.get(source).push(target));
+  const routed = routeProcessEdges(positions, links, ranks, outgoing, width, top, laneInset, !detailed).map((edge) =>
+    ({ ...edge, points: pathPoints(edge.d) }));
+  return { positions, lanes, routed };
 }
 
 function labeledEdge(edge) {
@@ -35,7 +67,7 @@ function labeledEdge(edge) {
 }
 
 export async function layoutProcess(elk, nodes, edges, flowchart, detailed = false) {
-  if (!nodes.length) return { positions: [], routed: [], lanes: [] };
+  if (!nodes.length) return { positions: [], links: [], routed: [], lanes: [] };
   const ids = new Set(nodes.map((node) => node.id));
   const links = (edges || nodes.slice(1).map((node, index) => ({ source: nodes[index].id, target: node.id })))
     .filter((edge) => ids.has(edge.source) && ids.has(edge.target));
@@ -58,16 +90,11 @@ export async function layoutProcess(elk, nodes, edges, flowchart, detailed = fal
   });
   const actorById = new Map(nodes.map((node) => [node.id, node.actor]));
   const positions = arranged.children.map(({ id, x, y, width, height }) => ({ id, x, y, width, height, actor: actorById.get(id) }));
-  const ranks = new Map(positions.map((node) => [node.id, flowchart ? node.y : Math.round(node.x)]));
+  if (!flowchart) return { positions, links };
+
+  const ranks = new Map(positions.map((node) => [node.id, node.y]));
   const outgoing = new Map(nodes.map((node) => [node.id, []]));
   links.forEach((edge) => outgoing.get(edge.source).push(edge.target));
-
-  if (!flowchart) {
-    const { lanes, width, height } = lanePositions(positions);
-    const routed = routeProcessEdges(positions, links, ranks, outgoing, width, height, laneInset).map((edge) =>
-      ({ ...edge, points: pathPoints(edge.d) }));
-    return { positions, lanes: lanes.map((lane) => ({ ...lane, width })), routed };
-  }
 
   const geometryById = new Map((arranged.edges || []).map((edge) => [edge.id, edge]));
   const routed = links.map((edge) => {

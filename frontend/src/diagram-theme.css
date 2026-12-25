@@ -146,6 +146,21 @@
 .process-detailed .process-task-label { font-size: 14px; line-height: 20px; }
 .process-detailed .process-task-description { color: var(--diagram-secondary); font-size: 12px; line-height: 17px; }
 .process-detailed .process-task-actor { color: var(--diagram-secondary); font-size: 12px; line-height: 16px; }
+.process-diagram-frame.lanes-view:not(.expanded-diagrams, .compare-diagrams) { height: clamp(450px, 72dvh, 680px); }
+.process-lanes .process-task-label { font: 600 14px/16px 'Segoe UI', sans-serif; -webkit-line-clamp: 4; hyphens: auto; }
+.process-lanes.process-detailed .process-task-label { font-size: 15px; line-height: 18px; }
+.process-lanes.process-detailed .flow-decision .process-task-label { -webkit-line-clamp: 3; }
+.process-lanes .process-lane-label { font-size: 14px; }
+.process-lanes .process-edge-label { font-size: 12px; }
+.process-lanes .react-flow__node-operation { container-type: inline-size; }
+.process-lanes .process-task-actor { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (width < 160px) {
+  .process-lanes.process-detailed .process-task { padding: 8px 4px; }
+  .process-lanes.process-detailed .process-task-label { font-size: 14.5px; line-height: 17px; }
+  .process-lanes.process-detailed .process-task:not(.flow-decision) .process-task-label { -webkit-line-clamp: 5; }
+  .process-lanes .process-task-actor,
+  .process-lanes .process-task-description { display: none; }
+}
 .process-inspection-layout { overflow-x: clip; }
 .process-section .process-step-detail { color: var(--diagram-text); background: var(--diagram-panel); border-color: var(--diagram-border); padding: 16px; font-size: 13px; line-height: 19px; animation: process-inspector-in var(--diagram-inspector-in) var(--diagram-enter-ease); }
 .process-section .process-inspector-closing { animation: process-inspector-out var(--diagram-inspector-out) var(--diagram-exit-ease) forwards; pointer-events: none; }

@@ -170,7 +170,7 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
         {editing && <ProcessEditor key={view} graph={editGraph} chosen={selected} onChoose={(id) => select(id, view)}
           onChange={setEditGraph} variant={view} onSave={saveFlow} onClose={() => setEditGraph(null)} busy={busy || disabled} />}
         <div className="process-inspection-layout">
-        <div id={frameId} className={`process-diagram-frame ${view === 'compare' ? 'compare-diagrams' : ''} ${expanded ? 'expanded-diagrams' : ''} ${flowchart ? 'flowchart-view' : ''}`}>
+        <div id={frameId} className={`process-diagram-frame ${view === 'compare' ? 'compare-diagrams' : ''} ${expanded ? 'expanded-diagrams' : ''} ${flowchart ? 'flowchart-view' : 'lanes-view'}`}>
           <Suspense fallback={<p className="process-layout-status" role="status">Загружаем схему…</p>}>
           {view !== 'to-be' && <ProcessCanvas nodes={asIsNodes} edges={variantGraph('as-is')?.edges} kind="as-is" flowchart={flowchart}
             detailed={detailed} editing={editing && !busy} allowPreview={!editing && !confirmRebuild} claimPreview={claimPreview} focusBranch={focusBranch && selectedVariant === 'as-is'}
@@ -201,7 +201,7 @@ export function ProcessDiagrams({ documentId, report, model, api, refresh, disab
         </div>
         <div className="process-legend"><span><i className="legend-current" /> Текущее действие</span><span><i className="legend-change" /> Есть предложение</span><span><i className="legend-automation" /> Предлагается автоматизация</span>
           {view !== 'as-is' && toBeNodes.some(isLlmReview) && <span><i className="legend-llm-review" /> Проверка LLM (проект)</span>}</div>
-        <p className="muted small process-hint">Колёсико с Ctrl меняет масштаб, а перетаскивание фона перемещает схему.</p>
+        <p className="muted small process-hint">Перетаскивайте фон, чтобы перемещаться по схеме. Кнопка «Вписать всю схему» показывает её целиком.</p>
         <details className="process-action-index"><summary>Список действий на схеме</summary>
           {(view === 'compare' ? ['as-is', 'to-be'] : [view]).map((variant) => <section key={variant} aria-label={`Действия ${variant.toUpperCase()}`}>
             {view === 'compare' && <strong>{variant.toUpperCase()}</strong>}

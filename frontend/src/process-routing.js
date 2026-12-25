@@ -34,7 +34,7 @@ function trackFor(used, candidates, from, to, preferred, spacing) {
   return best.coordinate;
 }
 
-export function routeProcessEdges(positions, edges, ranks, outgoing, width, height, leftInset) {
+export function routeProcessEdges(positions, edges, ranks, outgoing, width, height, leftInset, compact) {
   if (!positions.length) return [];
   const byId = new Map(positions.map((node) => [node.id, node]));
   const rows = [...new Set(positions.map((node) => node.y))].sort((a, b) => a - b);
@@ -68,7 +68,10 @@ export function routeProcessEdges(positions, edges, ranks, outgoing, width, heig
     const to = goingRight ? target.x - 1 : target.x + boxWidth + 1;
     const centerY = source.y + boxHeight / 2;
     if (sameRow && !edge.label && !returning && Math.abs(from - to) < Math.min(boxWidth, 34)) {
-      return { ...edge, returning, d: `M ${from} ${centerY} H ${to}` };
+      const direction = goingRight ? 1 : -1;
+      const inset = compact ? (boxWidth - 72) / 2 : 0;
+      const y = compact ? source.y + 36 : centerY;
+      return { ...edge, returning, d: `M ${from - direction * inset} ${y} H ${to + direction * inset}` };
     }
 
     const sourceSide = sameRow ? 'top' : source.y < target.y ? 'bottom' : 'top';

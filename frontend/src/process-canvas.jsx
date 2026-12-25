@@ -3,7 +3,7 @@ import { Background, BaseEdge, Controls, EdgeLabelRenderer, getSmoothStepPath, g
 import { Bot, CheckCircle2, ClipboardList, Database, Diamond, FileText, GitFork, Mail, Play, Plug, Settings2, TriangleAlert, UserRound } from 'lucide-react';
 import ELK from 'elkjs/lib/elk-api.js';
 import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker';
-import { layoutProcess, LLM_REVIEW_ACTOR, roundedProcessPath } from './process-layout.js';
+import { arrangeProcessLanes, laneMinimumZoom, laneViewportPadding, layoutProcess, LLM_REVIEW_ACTOR, roundedProcessPath } from './process-layout.js';
 import { ProcessNodePreview } from './process-node-preview.jsx';
 import '@xyflow/react/dist/style.css';
 
@@ -82,8 +82,26 @@ const minimapColor = (node) => {
   return node.data.node.kind === 'decision' ? '#9c98fa' : node.data.node.actor === LLM_REVIEW_ACTOR ? '#a48df5' : '#6897e2';
 };
 
+const controlLabels = { 'controls.zoomIn.ariaLabel': 'Приблизить', 'controls.zoomOut.ariaLabel': 'Отдалить',
+  'controls.fitView.ariaLabel': 'Вписать всю схему' };
+
+function readableLaneViewport(layout, size, selected) {
+  if (!layout?.lanes.length) return undefined;
+  const { width, height } = size;
+  const { edge, bottom } = laneViewportPadding;
+  const graphWidth = layout.lanes[0].width;
+  const lastLane = layout.lanes.at(-1);
+  const graphHeight = lastLane.top + lastLane.height;
+  const zoom = Math.max(laneMinimumZoom, Math.min(1, (width - 2 * edge) / graphWidth, (height - bottom) / graphHeight));
+  const item = layout.positions.find((node) => node.id === selected);
+  const x = item ? Math.min(edge, width - edge - (item.x + item.width) * zoom) : edge;
+  const y = item ? Math.min(edge, height - edge - (item.y + item.height) * zoom) : edge;
+  return { x, y, zoom };
+}
+
 export default function ProcessCanvas({ nodes, edges, kind, flowchart, detailed, editing, allowPreview, claimPreview, focusBranch, selected, onSelect, onConnect }) {
-  const [layout, setLayout] = useState(null);
+  const [arranged, setArranged] = useState(null);
+  const [size, setSize] = useState(null);
   const [error, setError] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [overrides, setOverrides] = useState({});
@@ -94,35 +112,46 @@ export default function ProcessCanvas({ nodes, edges, kind, flowchart, detailed,
   const geometry = JSON.stringify({ nodes: nodes.map(({ id, actor, excerpt }) => ({ id, actor, hasDescription: Boolean(excerpt) })), edges });
   const key = `${flowchart}:${detailed}`;
   const moves = overrides[key] || noMoves.current;
+  const layout = useMemo(() => {
+    if (arranged?.geometry !== geometry || arranged.key !== key || !size) return null;
+    return flowchart ? arranged : arrangeProcessLanes(arranged, size, detailed);
+  }, [arranged, geometry, key, size, flowchart, detailed]);
+  const laneView = useMemo(() => flowchart ? undefined : readableLaneViewport(layout, size, selected), [flowchart, layout, size, selected]);
   useEffect(() => {
     let active = true;
     preview.current?.close();
     setError(false);
-    setLayout(null);
+    setArranged(null);
     elk ||= new ELK({ workerFactory: () => new ElkWorker() });
     const graph = JSON.parse(geometry);
     layoutProcess(elk, graph.nodes, graph.edges, flowchart, detailed).then((value) => {
-      if (active) setLayout({ ...value, geometry });
+      if (active) setArranged({ ...value, geometry, key });
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [geometry, flowchart, detailed, refresh]);
+  }, [geometry, flowchart, detailed, key, refresh]);
   useEffect(() => {
     let frame;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const flow = instance.current;
-        if (adjusted.current || !flow?.viewportInitialized || !viewport.current) return;
-        const bounds = flow.getNodesBounds(flow.getNodes());
-        if (!bounds.width || !bounds.height) return;
-        const { clientWidth, clientHeight } = viewport.current;
-        const fitted = getViewportForBounds(bounds, clientWidth, clientHeight, .02, 2.5, .12);
-        flow.setViewport(fitted);
+        const { clientWidth: width, clientHeight: height } = viewport.current;
+        if (width && height) setSize((previous) => previous?.width === width && previous.height === height ? previous : { width, height });
       });
     });
     observer.observe(viewport.current);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, []);
+  useEffect(() => {
+    if (!layout || !size || adjusted.current) return;
+    const frame = requestAnimationFrame(() => {
+      const flow = instance.current;
+      if (!flow?.viewportInitialized || adjusted.current) return;
+      if (laneView) { flow.setViewport(laneView); return; }
+      const bounds = flow.getNodesBounds(flow.getNodes());
+      if (bounds.width && bounds.height) flow.setViewport(getViewportForBounds(bounds, size.width, size.height, .02, 2.5, .12));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [layout, size, laneView]);
   useEffect(() => { if (!allowPreview) preview.current?.close(); }, [allowPreview]);
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -162,20 +191,21 @@ export default function ProcessCanvas({ nodes, edges, kind, flowchart, detailed,
       {layout?.routed.some((edge) => edge.returning) && <span className="process-return-caption"><i aria-hidden="true" /> Возврат к предыдущему шагу</span>}
       <button type="button" className="process-arrange" onClick={() => {
         preview.current?.close();
+        adjusted.current = false;
         setOverrides((previous) => ({ ...previous, [key]: {} }));
         setRefresh((value) => value + 1);
       }}>Авторазложить</button>
     </div>
-    <div ref={viewport} className={`process-viewport ${detailed ? 'process-detailed' : 'process-compact'} ${editing ? 'process-editable' : ''} ${selected ? 'process-edges-focused' : ''}`}
+    <div ref={viewport} className={`process-viewport ${flowchart ? '' : 'process-lanes'} ${detailed ? 'process-detailed' : 'process-compact'} ${editing ? 'process-editable' : ''} ${selected ? 'process-edges-focused' : ''}`}
       role="region" aria-label={`${title}: интерактивная схема`}
       onPointerDownCapture={(event) => {
         if (event.target.closest('.react-flow__minimap')) adjusted.current = true;
       }}
       onKeyDown={(event) => { if (event.key === 'Escape') preview.current?.close(); }}>
       {error ? <p className="process-layout-status" role="alert">Не удалось расположить блоки. Схему можно открыть в редакторе или скачать в BPMN.</p>
-        : !layout || layout.geometry !== geometry ? <p className="process-layout-status" role="status">Располагаем блоки…</p>
+        : !layout ? <p className="process-layout-status" role="status">Располагаем блоки…</p>
         : <ReactFlow nodes={flowNodes} edges={flowEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-          fitView fitViewOptions={{ padding: .12 }} minZoom={.02} maxZoom={2.5} colorMode="dark"
+          defaultViewport={laneView} fitView={flowchart} fitViewOptions={{ padding: .12 }} minZoom={.02} maxZoom={2.5} colorMode="dark" ariaLabelConfig={controlLabels}
           onInit={(flow) => { instance.current = flow; adjusted.current = false; }}
           nodesDraggable={editing} nodesConnectable={editing} elementsSelectable={false} deleteKeyCode={null}
           isValidConnection={({ source, target }) => source !== target && byId.get(source)?.kind !== 'end'
@@ -203,8 +233,8 @@ export default function ProcessCanvas({ nodes, edges, kind, flowchart, detailed,
           <Background bgColor="var(--diagram-canvas)" color="var(--diagram-grid)" gap={20} size={1} />
           <Controls showInteractive={false} position="bottom-left" aria-label="Масштаб схемы"
             onZoomIn={() => { adjusted.current = true; }} onZoomOut={() => { adjusted.current = true; }}
-            onFitView={() => { adjusted.current = false; }} />
-          {nodes.length > 3 && <MiniMap nodeColor={minimapColor} style={{ width: 130, height: 84 }} pannable zoomable ariaLabel="Мини-карта схемы" />}
+            onFitView={() => { adjusted.current = true; }} />
+          {nodes.length > 3 && <MiniMap nodeColor={minimapColor} style={{ width: 130, height: flowchart ? 84 : 60 }} pannable zoomable ariaLabel="Мини-карта схемы" />}
         </ReactFlow>}
       <ProcessNodePreview ref={preview} viewport={viewport} onStart={() => claimPreview(preview)} />
     </div>
