@@ -9,11 +9,13 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 ## What you can do
 
 - Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read embedded screenshots and scanned pages.
-- Review automation suggestions and their source passages. Expand AS-IS and TO-BE diagrams, highlight connections by selecting a step, edit routes, and export diagrams as BPMN.
+- Review automation suggestions and their source passages. Compare AS-IS and TO-BE in lanes or flowchart view, explore the canvas with zoom and a minimap, edit routes, and export BPMN.
 - Answer questions about the workflow, confirm inputs, calculate monthly savings, and compare candidates by benefit, complexity, risk, and payback.
 - Draft a Markdown implementation brief for Codex or Claude Code. Review the technology recommendation, alternatives, development complexity, support estimate, and integration contracts.
 - Record actual results after implementation and compare them with the saved forecast.
 - Compare LLMs on labeled synthetic procedures. Review request failures and cost charts, and set an in-app alert for a rolling 24-hour spending threshold.
+
+![TO-BE flowchart showing a validation step and a dashed return path](docs/screenshots/06-process.jpg)
 
 ## Get started
 
