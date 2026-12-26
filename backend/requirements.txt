@@ -9,5 +9,6 @@ defusedxml==0.7.1
 httpx==0.28.1
 python-dotenv==1.2.4
 pywebpush==2.5.0
-pillow==13.0.0
+pyvips==3.2.0
+pyvips-binary==8.18.8
 pypdfium2==5.16.0

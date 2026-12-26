@@ -8,7 +8,7 @@ Reglatrix is a local web app for reviewing business procedures and planning auto
 
 ## What you can do
 
-- Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read embedded screenshots and scanned pages.
+- Import documents from your computer, Google Drive, Yandex Disk, or Bitrix24. Supported formats include DOCX, PDF, TXT, MD, ZIP, and RAR. A vision-capable model can read scanned PDF pages and PNG, JPEG, GIF, TIFF, WebP, or uncompressed 24- and 32-bit BMP images embedded in DOCX.
 - Review automation suggestions and their source passages. Compare AS-IS and TO-BE in lanes or flowchart view, explore the canvas with zoom and a minimap, edit routes, and export BPMN.
 - Answer questions about the workflow, confirm inputs, calculate monthly savings, and compare candidates by benefit, complexity, risk, and payback.
 - Draft a Markdown implementation brief for Codex or Claude Code. Review the technology recommendation, alternatives, development complexity, support estimate, and integration contracts.

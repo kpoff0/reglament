@@ -100,7 +100,7 @@ Invoke-Checked $csc @('/nologo','/target:winexe','/platform:x64','/optimize+',"/
     "/out:$payload\Reglatrix.exe",(Join-Path $PSScriptRoot 'Program.cs'),$versionFile)
 Copy-Item -LiteralPath $icon, (Join-Path $PSScriptRoot 'runtime.py'), (Join-Path $root '.env.example'), (Join-Path $root 'LICENSE') -Destination $payload
 "Reglatrix desktop $Version" | Set-Content -LiteralPath (Join-Path $payload '.reglatrix-install') -Encoding ascii
-Invoke-Checked $py @((Join-Path $PSScriptRoot 'branding.py'), $icon, $assets)
+& (Join-Path $PSScriptRoot 'branding.ps1') -IconPath $icon -OutputDirectory $assets
 
 Push-Location $root
 try {

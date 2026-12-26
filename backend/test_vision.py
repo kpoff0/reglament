@@ -1,22 +1,22 @@
+import base64
 from io import BytesIO
+from struct import pack
 from unittest import TestCase
 from unittest.mock import patch
 import zipfile
 
-from PIL import Image, ImageDraw
+import pypdfium2 as pdfium
+import pyvips
 
 from .analysis import analyze, ModelFindings
 from .analysis_jobs import Paused
-from .vision import extract_document, read_visuals, augmented_text, VisualReading
+from .extract import ImportError
+from .vision import extract_document, preview, read_visuals, augmented_text, VisualReading
 
 
 def screenshot():
-    image = Image.new("RGB", (700, 300), "white")
-    draw = ImageDraw.Draw(image)
-    draw.text((30, 40), "Requests -> Copy ID -> Register", fill="black")
-    stream = BytesIO()
-    image.save(stream, format="PNG")
-    return stream.getvalue()
+    image = pyvips.Image.black(700, 300, bands=3).copy(interpretation="srgb")
+    return image.new_from_image([255, 255, 255]).draw_rect([220, 30, 45], 25, 25, 200, 30, fill=True)
 
 
 class VisionTests(TestCase):
@@ -24,7 +24,7 @@ class VisionTests(TestCase):
         stream = BytesIO()
         with zipfile.ZipFile(stream, "w") as archive:
             archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Регламент обработки заявок.</w:t></w:r></w:p></w:body></w:document>')
-            archive.writestr("word/media/image1.png", screenshot())
+            archive.writestr("word/media/image1.png", screenshot().pngsave_buffer())
         text, visuals = extract_document("reglament.docx", stream.getvalue())
         self.assertIn("заявок", text)
         self.assertEqual(len(visuals), 1)
@@ -32,10 +32,50 @@ class VisionTests(TestCase):
 
     def test_scanned_pdf_without_text_is_supported(self):
         stream = BytesIO()
-        Image.open(BytesIO(screenshot())).convert("RGB").save(stream, format="PDF")
+        with pdfium.PdfDocument.new() as pdf:
+            page = pdf.new_page(700, 300)
+            image = pdfium.PdfImage.new(pdf)
+            image.load_jpeg(BytesIO(screenshot().jpegsave_buffer()))
+            image.set_matrix(pdfium.PdfMatrix().scale(700, 300))
+            page.insert_obj(image)
+            page.gen_content()
+            pdf.save(stream)
         text, visuals = extract_document("scan.pdf", stream.getvalue())
         self.assertEqual(text, "")
-        self.assertEqual(visuals[0]["page"], 1)
+        self.assertEqual(len(visuals), 1)
+        visual = visuals[0]
+        self.assertEqual(visual["page"], 1)
+        self.assertEqual((visual["width"], visual["height"]), (1190, 510))
+        image = pyvips.Image.new_from_buffer(base64.b64decode(visual["data_url"].split(",", 1)[1]), "")
+        red, green, blue = image.getpoint(100, 60)
+        self.assertGreater(red, 180)
+        self.assertLess(max(green, blue), 80)
+
+    def test_preview_rotates_jpeg_using_exif(self):
+        image = screenshot()
+        image.set_type(pyvips.GValue.gint_type, "orientation", 6)
+        visual = preview(image.jpegsave_buffer())
+        self.assertEqual((visual["width"], visual["height"]), (300, 700))
+
+    def test_preview_rejects_images_above_pixel_limit(self):
+        with self.assertRaisesRegex(ImportError, "20 млн пикселей"):
+            preview(pyvips.Image.black(4500, 4500).pngsave_buffer())
+
+    def test_preview_preserves_bmp_colors_and_row_order(self):
+        # A 31-pixel row has three padding bytes. BMP stores the blue half first.
+        blue_row = bytes([230, 25, 30]) * 31 + bytes(3)
+        red_row = bytes([30, 25, 230]) * 31 + bytes(3)
+        pixels = blue_row * 16 + red_row * 16
+        bmp = (pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+               + pack("<IiiHHIIiiII", 40, 31, 32, 1, 24, 0, len(pixels), 0, 0, 0, 0)
+               + pixels)
+        visual = preview(bmp)
+        self.assertEqual((visual["width"], visual["height"]), (31, 32))
+        image = pyvips.Image.new_from_buffer(base64.b64decode(visual["data_url"].split(",", 1)[1]), "")
+        self.assertGreater(image.getpoint(10, 4)[0], 200)
+        self.assertGreater(image.getpoint(10, 28)[2], 200)
+        with self.assertRaisesRegex(ImportError, "BMP повреждено"):
+            preview(bmp[:-1])
 
     def test_text_only_model_does_not_claim_to_read_an_image(self):
         with patch("backend.vision.supports_images", return_value=False), patch("backend.vision.complete") as call:
